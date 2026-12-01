@@ -12,6 +12,12 @@ const pricingSchema = new mongoose.Schema(
       required: true,
       min: 0,
     },
+    // NEW FIELD
+    transportCharge: {
+      type: Number,
+      default: 0,
+      min: [0, "Transport charge cannot be negative"],
+    },
   },
   { _id: false }
 );
@@ -123,8 +129,6 @@ const productSchema = new mongoose.Schema(
     },
 
     // --- DELIVERY SETTINGS ---
-    // Frontend uses: product.delivery.charge
-    // Admin form uses: standardDeliveryCharge / minQtyForFreeDelivery
     delivery: {
       minQtyForFreeDelivery: {
         type: Number,
@@ -198,6 +202,7 @@ productSchema.pre("save", function (next) {
   ) {
     this.delivery.charge = this.delivery.standardDeliveryCharge || 0;
   }
+
   if (
     this.delivery &&
     this.isModified("delivery.standardDeliveryCharge") &&
@@ -205,7 +210,8 @@ productSchema.pre("save", function (next) {
   ) {
     this.delivery.charge = this.delivery.standardDeliveryCharge || 0;
   }
-  
+
+  // next();
 });
 
 module.exports = mongoose.model("Product", productSchema);
