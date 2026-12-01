@@ -27,13 +27,40 @@ const sanitizeUserIds = (list) => {
 };
 
 // Normalizes the targeting type to only "all" or "selected"
-const normalizeTargetType = (value) => (value === "selected" ? "selected" : "all");
+const normalizeTargetType = (value) =>
+  value === "selected" ? "selected" : "all";
 
 // HSN code: digits only, max 8 characters (e.g. "8203")
 const sanitizeHsnCode = (value) =>
   String(value || "")
     .replace(/\D/g, "")
     .slice(0, 8);
+
+// NEW: Sanitize pricing array (supports transportCharge)
+const sanitizePricing = (list) => {
+  if (!Array.isArray(list)) return [];
+
+  return list
+    .map((item) => {
+      const quantity = Number(item?.quantity);
+      const price = Number(item?.price);
+      const transportCharge = Number(item?.transportCharge);
+
+      // Skip invalid rows
+      if (!Number.isFinite(quantity) || quantity < 1) return null;
+      if (!Number.isFinite(price) || price < 0) return null;
+
+      return {
+        quantity,
+        price,
+        transportCharge:
+          Number.isFinite(transportCharge) && transportCharge >= 0
+            ? transportCharge
+            : 0,
+      };
+    })
+    .filter(Boolean);
+};
 
 // FIXED: Robust User ID Extraction from Request (Headers, Query & Body)
 const getRequestUserId = (req) => {
@@ -62,7 +89,9 @@ const applyDiscountVisibility = (product, userId) => {
 
   // Selected User check
   const isSelectedUser =
-    isTargeted && currentUserIdStr !== "" && allowed.includes(currentUserIdStr);
+    isTargeted &&
+    currentUserIdStr !== "" &&
+    allowed.includes(currentUserIdStr);
 
   const result = { ...product };
 
@@ -107,7 +136,12 @@ const buildFinalImages = (existing, uploaded, replaceIndexes) => {
   uploaded.forEach((url, i) => {
     const pos = indexes[i];
 
-    if (Number.isInteger(pos) && pos >= 0 && pos < total && result[pos] === null) {
+    if (
+      Number.isInteger(pos) &&
+      pos >= 0 &&
+      pos < total &&
+      result[pos] === null
+    ) {
       result[pos] = url;
     } else {
       leftoverUploads.push(url);
@@ -131,9 +165,11 @@ const buildFinalImages = (existing, uploaded, replaceIndexes) => {
 // ======================================
 router.post("/add-product", upload.array("images", 10), async (req, res) => {
   try {
-    const pricing = parseJSON(req.body.pricing, []);
-    const paymentMethods = parseJSON(req.body.paymentMethods, []);
-    const allowedUserIds = sanitizeUserIds(parseJSON(req.body.allowedUserIds, []));
+    const pricing = sanitizePricing(parseJSON(req.body.pricing, []));
+    const paymentMethods = parseJSON(req.body.paymentMethods, {});
+    const allowedUserIds = sanitizeUserIds(
+      parseJSON(req.body.allowedUserIds, [])
+    );
 
     let delivery = {};
     if (req.body.delivery) {
@@ -145,6 +181,12 @@ router.post("/add-product", upload.array("images", 10), async (req, res) => {
         deliveryNote: req.body.deliveryNote || "",
       };
     }
+
+    // Keep charge in sync
+    delivery.charge =
+      delivery.charge !== undefined
+        ? Number(delivery.charge) || 0
+        : Number(delivery.standardDeliveryCharge) || 0;
 
     const imageUrls = req.files ? req.files.map((file) => file.path) : [];
 
@@ -159,6 +201,13 @@ router.post("/add-product", upload.array("images", 10), async (req, res) => {
       return res.status(400).json({
         success: false,
         message: "Please select at least one user for targeted discount",
+      });
+    }
+
+    if (!pricing || pricing.length === 0) {
+      return res.status(400).json({
+        success: false,
+        message: "At least one valid pricing option is required",
       });
     }
 
@@ -198,7 +247,7 @@ router.post("/add-product", upload.array("images", 10), async (req, res) => {
 
       delivery: delivery,
       paymentMethods: paymentMethods,
-      pricing: pricing,
+      pricing: pricing, // ← now includes transportCharge
       images: imageUrls,
       variantGroup: variantGroupValue,
     });
@@ -311,19 +360,30 @@ router.put("/:id", upload.array("images", 10), async (req, res) => {
   try {
     const { id } = req.params;
 
-    const currentProduct = await Product.findById(id).select("delivery images").lean();
+    const currentProduct = await Product.findById(id)
+      .select("delivery images")
+      .lean();
 
     if (!currentProduct) {
-      return res.status(404).json({ success: false, message: "Product not found" });
+      return res
+        .status(404)
+        .json({ success: false, message: "Product not found" });
     }
 
-    const pricing = parseJSON(req.body.pricing, []);
+    const pricing = sanitizePricing(parseJSON(req.body.pricing, []));
     const incomingDelivery = parseJSON(req.body.delivery, {});
-    const paymentMethods = parseJSON(req.body.paymentMethods, []);
+    const paymentMethods = parseJSON(req.body.paymentMethods, {});
     const existingImages = parseJSON(req.body.existingImages, []);
-    const allowedUserIds = sanitizeUserIds(parseJSON(req.body.allowedUserIds, []));
+    const allowedUserIds = sanitizeUserIds(
+      parseJSON(req.body.allowedUserIds, [])
+    );
 
     const delivery = { ...(currentProduct.delivery || {}), ...incomingDelivery };
+
+    // Keep charge in sync
+    if (delivery.standardDeliveryCharge !== undefined) {
+      delivery.charge = Number(delivery.standardDeliveryCharge) || 0;
+    }
 
     const newImageUrls = req.files ? req.files.map((file) => file.path) : [];
 
@@ -339,6 +399,13 @@ router.put("/:id", upload.array("images", 10), async (req, res) => {
       return res.status(400).json({
         success: false,
         message: "Please select at least one user for targeted discount",
+      });
+    }
+
+    if (!pricing || pricing.length === 0) {
+      return res.status(400).json({
+        success: false,
+        message: "At least one valid pricing option is required",
       });
     }
 
@@ -358,7 +425,8 @@ router.put("/:id", upload.array("images", 10), async (req, res) => {
           : null,
       description: req.body.description || "",
 
-      discountPercent: Number(req.body.discountPercent || req.body.discountPercentage) || 0,
+      discountPercent:
+        Number(req.body.discountPercent || req.body.discountPercentage) || 0,
       discountNote: req.body.discountNote || req.body.offerTag || "",
       discountTargetType: discountTargetType,
       allowedUserIds: discountTargetType === "selected" ? allowedUserIds : [],
@@ -378,7 +446,7 @@ router.put("/:id", upload.array("images", 10), async (req, res) => {
         req.body.isNewArrival === true ||
         req.body.isNewArrival === "true",
 
-      pricing,
+      pricing, // ← includes transportCharge
       delivery,
       paymentMethods,
     };
@@ -403,7 +471,9 @@ router.put("/:id", upload.array("images", 10), async (req, res) => {
     });
 
     if (!updatedProduct) {
-      return res.status(404).json({ success: false, message: "Product not found" });
+      return res
+        .status(404)
+        .json({ success: false, message: "Product not found" });
     }
 
     return res.status(200).json({
