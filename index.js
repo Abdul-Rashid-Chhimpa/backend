@@ -5,11 +5,43 @@ const mongoose = require("mongoose");
 const fs = require("fs");
 const path = require("path");
 const rateLimit = require("express-rate-limit");
+const Redis = require("ioredis");
+const { RedisStore } = require("rate-limit-redis");
 
 dotenv.config();
 
 const app = express();
 app.set("trust proxy", 1); // Render proxy ke peeche
+
+// Redis Setup (with automatic memory fallback if REDIS_URL is not set)
+let redisClient = null;
+
+if (process.env.REDIS_URL) {
+  const isTls = process.env.REDIS_URL.startsWith("rediss://");
+
+  redisClient = new Redis(process.env.REDIS_URL, {
+    maxRetriesPerRequest: 2,
+    enableReadyCheck: true,
+    ...(isTls ? { tls: { rejectUnauthorized: false } } : {}),
+  });
+
+  redisClient.on("connect", () => {
+    console.log("Redis Connected");
+  });
+
+  redisClient.on("error", (err) => {
+    console.error("Redis Connection Error:", err.message);
+  });
+}
+
+const getStore = (prefix) => {
+  if (!redisClient) return undefined;
+
+  return new RedisStore({
+    sendCommand: (...args) => redisClient.call(...args),
+    prefix: `pedwal:rl:${prefix}:`,
+  });
+};
 
 // Rate Limiters
 const authLimiter = rateLimit({
@@ -18,6 +50,7 @@ const authLimiter = rateLimit({
   standardHeaders: true,
   legacyHeaders: false,
   skipSuccessfulRequests: true,
+  store: getStore("auth"),
   message: {
     success: false,
     message: "Too many login attempts. Please try again after 15 minutes.",
@@ -29,6 +62,7 @@ const forgotPasswordLimiter = rateLimit({
   max: 3, // 1 ghante mein max 3 requests
   standardHeaders: true,
   legacyHeaders: false,
+  store: getStore("forgot"),
   message: {
     success: false,
     message: "Too many password reset requests. Try again in 1 hour.",
@@ -40,6 +74,7 @@ const apiLimiter = rateLimit({
   max: 250, // 15 min mein max 250 API requests per IP
   standardHeaders: true,
   legacyHeaders: false,
+  store: getStore("api"),
   message: {
     success: false,
     message: "Too many requests from this IP, please slow down.",
