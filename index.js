@@ -74,6 +74,88 @@ const getStore = (prefix) => {
   });
 };
 
+// Redis Cache Helpers
+const PRODUCTS_CACHE_PREFIX = "pedwal:cache:products:";
+const PRODUCTS_CACHE_TTL_SEC = 300; // 5 minutes
+
+async function getCache(key) {
+  if (!redisClient) return null;
+  try {
+    const raw = await redisClient.get(key);
+    return raw ? JSON.parse(raw) : null;
+  } catch (err) {
+    console.error("Redis GET error:", err.message);
+    return null;
+  }
+}
+
+async function setCache(key, value, ttlSeconds = PRODUCTS_CACHE_TTL_SEC) {
+  if (!redisClient) return;
+  try {
+    await redisClient.set(key, JSON.stringify(value), "EX", ttlSeconds);
+  } catch (err) {
+    console.error("Redis SET error:", err.message);
+  }
+}
+
+async function clearProductCache() {
+  if (!redisClient) return;
+  try {
+    let cursor = "0";
+    do {
+      const [nextCursor, keys] = await redisClient.scan(
+        cursor,
+        "MATCH",
+        `${PRODUCTS_CACHE_PREFIX}*`,
+        "COUNT",
+        100
+      );
+      cursor = nextCursor;
+      if (keys.length > 0) {
+        await redisClient.del(...keys);
+      }
+    } while (cursor !== "0");
+  } catch (err) {
+    console.error("Redis cache clear error:", err.message);
+  }
+}
+
+// GET /api/products ke liye Cache Middleware + Write Invalidation
+const productsCacheAndSyncMiddleware = async (req, res, next) => {
+  if (!redisClient) return next();
+
+  // Jab product create / update / delete ho toh cached listings clear karein
+  if (["POST", "PUT", "PATCH", "DELETE"].includes(req.method)) {
+    res.on("finish", () => {
+      if (res.statusCode >= 200 && res.statusCode < 300) {
+        clearProductCache();
+      }
+    });
+    return next();
+  }
+
+  if (req.method !== "GET") return next();
+
+  const cacheKey = `${PRODUCTS_CACHE_PREFIX}${req.originalUrl}`;
+  const cachedData = await getCache(cacheKey);
+
+  if (cachedData) {
+    res.setHeader("X-Cache", "HIT");
+    return res.status(200).json(cachedData);
+  }
+
+  const originalJson = res.json.bind(res);
+  res.json = (body) => {
+    if (res.statusCode >= 200 && res.statusCode < 300 && body) {
+      setCache(cacheKey, body, PRODUCTS_CACHE_TTL_SEC);
+    }
+    res.setHeader("X-Cache", "MISS");
+    return originalJson(body);
+  };
+
+  next();
+};
+
 // Rate Limiters
 const authLimiter = rateLimit({
   windowMs: 15 * 60 * 1000, // 15 minutes
@@ -173,7 +255,7 @@ app.use("/api", apiLimiter);
 // Mount Routes (specific routes pehle, generic "/api" wale baad me)
 app.use("/api/banners", bannerRoutes);
 app.use("/api/auth", authRoutes);
-app.use("/api/products", productRoutes);
+app.use("/api/products", productsCacheAndSyncMiddleware, productRoutes);
 app.use("/api/orders", orderRoutes);
 app.use("/api/analytics", analyticsRoutes);
 app.use("/api/payments", paymentRoutes);
@@ -182,7 +264,7 @@ app.use("/api", userRoutes);
 app.use("/api", settingsRoutes);
 app.use("/api", categoryRoutes);
 
-app.use("/api/products", ProductRoutes);
+app.use("/api/products", productsCacheAndSyncMiddleware, ProductRoutes);
 
 // Error handler (multer / cors / rate-limit errors yahan aayenge)
 app.use((err, req, res, next) => {
