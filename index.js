@@ -8,26 +8,56 @@ const rateLimit = require("express-rate-limit");
 const Redis = require("ioredis");
 const { RedisStore } = require("rate-limit-redis");
 
-
 dotenv.config();
 
 const app = express();
 app.set("trust proxy", 1); // Render proxy ke peeche
 
-// Redis Setup (with automatic memory fallback if REDIS_URL is not set)
+function normalizeRedisUrl(rawUrl) {
+  if (!rawUrl || typeof rawUrl !== "string") return "";
+  let cleaned = rawUrl.trim().replace(/^["']|["']$/g, "");
+
+  // Agar galti se "redis-cli ... -u redis://..." paste ho gaya ho toh URL nikal lein
+  const match = cleaned.match(/(rediss?:\/\/[^\s"']+)/i);
+  if (match) {
+    cleaned = match[1];
+  }
+
+  // Upstash TLS ke liye rediss:// ensure karein
+  if (cleaned.startsWith("redis://") && cleaned.includes("upstash.io")) {
+    cleaned = "rediss://" + cleaned.slice("redis://".length);
+  }
+
+  try {
+    new URL(cleaned);
+    return cleaned;
+  } catch {
+    console.error("Invalid REDIS_URL format. Falling back to memory store.");
+    return "";
+  }
+}
+
+// Redis Setup (with automatic memory fallback if REDIS_URL is missing/invalid)
 let redisClient = null;
+const redisUrl = normalizeRedisUrl(process.env.REDIS_URL);
 
-if (process.env.REDIS_URL) {
-  const isTls = process.env.REDIS_URL.startsWith("rediss://");
+if (redisUrl) {
+  const isTls = redisUrl.startsWith("rediss://");
 
-  redisClient = new Redis(process.env.REDIS_URL, {
-    maxRetriesPerRequest: 2,
+  redisClient = new Redis(redisUrl, {
+    maxRetriesPerRequest: null,
     enableReadyCheck: true,
+    connectTimeout: 10000,
+    keepAlive: 10000,
     ...(isTls ? { tls: { rejectUnauthorized: false } } : {}),
   });
 
   redisClient.on("connect", () => {
     console.log("Redis Connected");
+  });
+
+  redisClient.on("ready", () => {
+    console.log("Redis Ready");
   });
 
   redisClient.on("error", (err) => {
