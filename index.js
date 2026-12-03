@@ -4,12 +4,47 @@ const dotenv = require("dotenv");
 const mongoose = require("mongoose");
 const fs = require("fs");
 const path = require("path");
+const rateLimit = require("express-rate-limit");
 
 dotenv.config();
 
-
 const app = express();
 app.set("trust proxy", 1); // Render proxy ke peeche
+
+// Rate Limiters
+const authLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000, // 15 minutes
+  max: 5, // 15 min mein max 5 attempts per IP
+  standardHeaders: true,
+  legacyHeaders: false,
+  skipSuccessfulRequests: true,
+  message: {
+    success: false,
+    message: "Too many login attempts. Please try again after 15 minutes.",
+  },
+});
+
+const forgotPasswordLimiter = rateLimit({
+  windowMs: 60 * 60 * 1000, // 1 hour
+  max: 3, // 1 ghante mein max 3 requests
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: {
+    success: false,
+    message: "Too many password reset requests. Try again in 1 hour.",
+  },
+});
+
+const apiLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000, // 15 minutes
+  max: 250, // 15 min mein max 250 API requests per IP
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: {
+    success: false,
+    message: "Too many requests from this IP, please slow down.",
+  },
+});
 
 // Import Routes
 const userRoutes = require("./Routers/userRoutes");
@@ -22,6 +57,7 @@ const authRoutes = require("./Routers/authRoutes");
 const productRoutes = require("./Routers/Router");
 const orderRoutes = require("./Routers/orderRoutes");
 const ProductRoutes = require("./Routers/productRoutes");
+
 // Upload Folder Creation
 const uploadsDir = path.join(__dirname, "uploads");
 if (!fs.existsSync(uploadsDir)) {
@@ -52,6 +88,22 @@ app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
 app.use("/uploads", express.static(uploadsDir));
 
+// Health / Test Routes (rate limit se bahar taaki uptime check smoothly chale)
+app.get("/", (req, res) => {
+  res.json({ success: true, message: "API Running" });
+});
+app.get("/health", (req, res) => {
+  res.status(200).send("Server is active");
+});
+
+// Specific Auth Rate Limits (generic /api limiter se pehle)
+app.use("/api/auth/login", authLimiter);
+app.use("/api/auth/register", authLimiter);
+app.use("/api/auth/forgot-password", forgotPasswordLimiter);
+
+// General API Rate Limiter
+app.use("/api", apiLimiter);
+
 // Mount Routes (specific routes pehle, generic "/api" wale baad me)
 app.use("/api/banners", bannerRoutes);
 app.use("/api/auth", authRoutes);
@@ -64,22 +116,15 @@ app.use("/api", userRoutes);
 app.use("/api", settingsRoutes);
 app.use("/api", categoryRoutes);
 
-// Test Route
-app.get("/", (req, res) => {
-  res.json({ success: true, message: "API Running" });
-});
-app.get('/health', (req, res) => {
-  res.status(200).send('Server is active');
-});
-
 app.use("/api/products", ProductRoutes);
-// Error handler (multer / cors errors yahan aayenge)
+
+// Error handler (multer / cors / rate-limit errors yahan aayenge)
 app.use((err, req, res, next) => {
   console.error(err.message);
   if (err.code === "LIMIT_FILE_SIZE") {
     return res.status(400).json({ message: "Image 5MB se chhoti honi chahiye" });
   }
-  res.status(400).json({ message: err.message || "Something went wrong" });
+  res.status(err.status || 400).json({ message: err.message || "Something went wrong" });
 });
 
 // MongoDB Connection, phir server start
