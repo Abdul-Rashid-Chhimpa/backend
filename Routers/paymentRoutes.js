@@ -365,5 +365,193 @@ router.post("/webhook", async (req, res) => {
     return res.status(500).send("Error");
   }
 });
+// ======================================================
+// ADMIN AUTH
+// ======================================================
+// IMPORTANT: replace `protect` with your project's JWT middleware
+// (the one that verifies the token and sets req.user).
+// Until you do, adminOnly denies everybody, so payment data stays private.
+const protect = (req, res, next) => next(); // TODO: replace with your real auth middleware
+
+const adminOnly = (req, res, next) => {
+  if (req.user && req.user.role === "admin") return next();
+  return res.status(403).json({ success: false, message: "Admin access only" });
+};
+
+// ======================================================
+// ADMIN: LIST PAYMENTS (paid / pending / failed)
+// GET /api/payments/admin/list?status=ALL|SUCCESS|PENDING|FAILED&search=&page=1&limit=20
+// ======================================================
+router.get("/admin/list", protect, adminOnly, async (req, res) => {
+  try {
+    const { status = "ALL", search = "", page = 1, limit = 20 } = req.query;
+
+    const filter = {};
+    if (["PENDING", "SUCCESS", "FAILED"].includes(status)) {
+      filter.status = status;
+    }
+
+    if (String(search).trim()) {
+      const rx = new RegExp(
+        String(search).trim().replace(/[.*+?^${}()|[\]\\]/g, "\\$&"),
+        "i"
+      );
+      filter.$or = [
+        { cashfreeOrderId: rx },
+        { user: rx },
+        { "orderPayload.customerName": rx },
+        { "orderPayload.customerPhone": rx },
+        { "orderPayload.customerEmail": rx },
+      ];
+    }
+
+    const pageNum = Math.max(1, Number(page) || 1);
+    const limitNum = Math.min(100, Math.max(1, Number(limit) || 20));
+
+    const [rows, total, summaryAgg] = await Promise.all([
+      PendingPayment.find(filter)
+        .sort({ createdAt: -1 })
+        .skip((pageNum - 1) * limitNum)
+        .limit(limitNum)
+        .lean(),
+      PendingPayment.countDocuments(filter),
+      PendingPayment.aggregate([
+        {
+          $group: {
+            _id: "$status",
+            count: { $sum: 1 },
+            amount: { $sum: "$amount" },
+          },
+        },
+      ]),
+    ]);
+
+    const summary = {
+      SUCCESS: { count: 0, amount: 0 },
+      PENDING: { count: 0, amount: 0 },
+      FAILED: { count: 0, amount: 0 },
+    };
+    summaryAgg.forEach((s) => {
+      if (summary[s._id]) {
+        summary[s._id] = { count: s.count, amount: s.amount };
+      }
+    });
+
+    return res.status(200).json({
+      success: true,
+      total,
+      page: pageNum,
+      pages: Math.max(1, Math.ceil(total / limitNum)),
+      summary,
+      payments: rows.map((p) => ({
+        id: p._id,
+        cashfreeOrderId: p.cashfreeOrderId,
+        user: p.user,
+        customerName: p.orderPayload?.customerName || "",
+        customerEmail: p.orderPayload?.customerEmail || "",
+        customerPhone: p.orderPayload?.customerPhone || "",
+        itemsCount: Array.isArray(p.orderPayload?.items)
+          ? p.orderPayload.items.length
+          : 0,
+        amount: p.amount,
+        status: p.status,
+        finalOrderId: p.finalOrderId || null,
+        createdAt: p.createdAt,
+        updatedAt: p.updatedAt,
+      })),
+    });
+  } catch (error) {
+    console.error("Admin payments list error:", error.message);
+    return res
+      .status(500)
+      .json({ success: false, message: "Failed to load payments" });
+  }
+});
+
+// ======================================================
+// ADMIN: BLOCKED USERS (3 failed payments -> 24h block)
+// GET /api/payments/admin/blocks
+// ======================================================
+router.get("/admin/blocks", protect, adminOnly, async (req, res) => {
+  try {
+    const now = new Date();
+
+    const blocks = await PaymentBlock.find({
+      $or: [{ blockedUntil: { $gt: now } }, { failedCount: { $gt: 0 } }],
+    })
+      .sort({ updatedAt: -1 })
+      .lean();
+
+    const result = await Promise.all(
+      blocks.map(async (b) => {
+        const last = await PendingPayment.findOne({ user: b.user })
+          .sort({ createdAt: -1 })
+          .lean();
+
+        return {
+          user: b.user,
+          customerName: last?.orderPayload?.customerName || "",
+          customerPhone: last?.orderPayload?.customerPhone || "",
+          customerEmail: last?.orderPayload?.customerEmail || "",
+          failedCount: b.failedCount,
+          blockedUntil: b.blockedUntil,
+          isBlocked: Boolean(b.blockedUntil && b.blockedUntil > now),
+        };
+      })
+    );
+
+    return res.status(200).json({ success: true, blocks: result });
+  } catch (error) {
+    console.error("Admin blocks error:", error.message);
+    return res
+      .status(500)
+      .json({ success: false, message: "Failed to load blocked users" });
+  }
+});
+
+// ======================================================
+// ADMIN: UNBLOCK A USER
+// POST /api/payments/admin/unblock/:userId
+// ======================================================
+router.post("/admin/unblock/:userId", protect, adminOnly, async (req, res) => {
+  try {
+    await resetFailures(req.params.userId);
+    return res.status(200).json({ success: true, message: "User unblocked" });
+  } catch (error) {
+    console.error("Admin unblock error:", error.message);
+    return res
+      .status(500)
+      .json({ success: false, message: "Failed to unblock user" });
+  }
+});
+
+// ======================================================
+// ADMIN: RE-CHECK A PENDING PAYMENT WITH CASHFREE
+// POST /api/payments/admin/recheck/:cashfreeOrderId
+// ======================================================
+router.post(
+  "/admin/recheck/:cashfreeOrderId",
+  protect,
+  adminOnly,
+  async (req, res) => {
+    try {
+      const result = await finalizePayment(req.params.cashfreeOrderId);
+
+      return res.status(200).json({
+        success: true,
+        paymentStatus: result.status,
+        orderId: result.orderId || null,
+      });
+    } catch (error) {
+      console.error(
+        "Admin recheck error:",
+        error.response?.data || error.message
+      );
+      return res
+        .status(500)
+        .json({ success: false, message: "Failed to re-check payment" });
+    }
+  }
+);
 
 module.exports = router;
