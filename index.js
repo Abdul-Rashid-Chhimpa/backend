@@ -7,7 +7,7 @@ const path = require("path");
 const rateLimit = require("express-rate-limit");
 const Redis = require("ioredis");
 const { RedisStore } = require("rate-limit-redis");
-const Order = require("../Models/orderdetails");
+const Order = require("./Models/orderdetails");
 dotenv.config();
 
 const app = express();
@@ -232,7 +232,14 @@ app.use(
   })
 );
 
-app.use(express.json());
+// JSON parser + raw body save (Cashfree webhook signature verify ke liye)
+app.use(
+  express.json({
+    verify: (req, res, buf) => {
+      req.rawBody = buf.toString("utf8");
+    },
+  })
+);
 app.use(express.urlencoded({ extended: true }));
 app.use("/uploads", express.static(uploadsDir));
 
@@ -265,8 +272,7 @@ app.use("/api", settingsRoutes);
 app.use("/api", categoryRoutes);
 
 app.use("/api/products", productsCacheAndSyncMiddleware, ProductRoutes);
-app.use("/api/payments", require("./routes/payments")); // json() se PEHLE
-app.use(express.json());
+
 // Error handler (multer / cors / rate-limit errors yahan aayenge)
 app.use((err, req, res, next) => {
   console.error(err.message);
