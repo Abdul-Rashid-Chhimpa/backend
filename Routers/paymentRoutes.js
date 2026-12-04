@@ -3,7 +3,7 @@ const router = express.Router();
 const axios = require("axios");
 const crypto = require("crypto");
 
-const Order = require("../Models/orderdetails"); // apna path check kar lena
+const Order = require("../Models/orderdetails");
 const PendingPayment = require("../Models/PendingPayment");
 const PaymentBlock = require("../Models/PaymentBlock");
 
@@ -39,7 +39,7 @@ const cfHeaders = () => {
 // ======================================================
 // BLOCK HELPERS
 // ======================================================
-// Check: user abhi blocked hai ya nahi
+// User abhi blocked hai ya nahi
 const getActiveBlock = async (userId) => {
   const rec = await PaymentBlock.findOne({ user: String(userId) });
   if (rec && rec.blockedUntil && rec.blockedUntil > new Date()) {
@@ -124,6 +124,7 @@ const finalizePayment = async (cashfreeOrderId) => {
     }
 
     // Ab database mein REAL order banao (yahi pehli baar banega)
+    // NOTE: field names apne Models/orderdetails.js se match kar lena
     const newOrder = await Order.create({
       ...pending.orderPayload,
       user: pending.user,
@@ -153,8 +154,6 @@ const finalizePayment = async (cashfreeOrderId) => {
     orderStatus
   );
 
-  // Dhyan: order abhi ACTIVE hai aur user ke paas retry ka mauka hai
-  // to failed tabhi maanenge jab order dead ho ya sirf failed attempts hon
   if (orderDead || (hasFailed && orderStatus !== "PAID")) {
     const locked = await PendingPayment.findOneAndUpdate(
       { cashfreeOrderId, status: "PENDING" },
@@ -192,7 +191,7 @@ router.post("/create-session", async (req, res) => {
       customerPhone,
       customerName,
       customerEmail,
-      orderPayload, // ← items, address, etc. (ab DB order nahi, sirf data)
+      orderPayload, // items, address, etc. (ab DB order nahi, sirf data)
     } = req.body;
 
     if (!amount || amount <= 0) {
@@ -228,7 +227,7 @@ router.post("/create-session", async (req, res) => {
     const formattedPhone =
       rawPhone.length >= 10 ? rawPhone.slice(-10) : "9999999999";
 
-    // Ab DB orderId nahi hai, isliye unique Cashfree order_id khud banao
+    // Unique Cashfree order_id (DB order ab pehle nahi banta)
     const cashfreeOrderId = `order_${Date.now()}_${crypto
       .randomBytes(4)
       .toString("hex")}`;
@@ -245,9 +244,7 @@ router.post("/create-session", async (req, res) => {
       },
       order_meta: {
         return_url: `https://www.pedwal.in/order-status?order_id={order_id}`,
-        // Webhook zaroor lagao (neeche route hai), taaki user tab band kar de
-        // tab bhi order ban jaye:
-        // notify_url: "https://backend-3-axez.onrender.com/api/payments/webhook",
+        notify_url: "https://backend-3-axez.onrender.com/api/payments/webhook",
       },
     };
 
@@ -283,11 +280,11 @@ router.post("/create-session", async (req, res) => {
 });
 
 // ======================================================
-// VERIFY PAYMENT STATUS  (order-status page yahi call karega)
+// VERIFY PAYMENT STATUS (order-status page yahi call karega)
 // ======================================================
 router.get("/verify/:orderId", async (req, res) => {
   try {
-    const { orderId } = req.params; // yahan Cashfree order_id aayega
+    const { orderId } = req.params; // Cashfree order_id
 
     if (!orderId) {
       return res.status(400).json({
@@ -305,13 +302,11 @@ router.get("/verify/:orderId", async (req, res) => {
       });
     }
 
-    const blockedUntil =
-      result.status === "FAILED"
-        ? await (async () => {
-            const p = await PendingPayment.findOne({ cashfreeOrderId: orderId });
-            return p ? getActiveBlock(p.user) : null;
-          })()
-        : null;
+    let blockedUntil = null;
+    if (result.status === "FAILED") {
+      const p = await PendingPayment.findOne({ cashfreeOrderId: orderId });
+      if (p) blockedUntil = await getActiveBlock(p.user);
+    }
 
     return res.status(200).json({
       success: true,
@@ -334,41 +329,40 @@ router.get("/verify/:orderId", async (req, res) => {
 });
 
 // ======================================================
-// WEBHOOK  (user browser band kar de tab bhi order ban jaye)
-// NOTE: is route par RAW body chahiye, isliye server.js mein
-// express.json() se PEHLE mount karo (neeche dekho)
+// WEBHOOK (user browser band kar de tab bhi order ban jaye)
+// server.js mein express.json() ke verify se req.rawBody milti hai
 // ======================================================
-router.post(
-  "/webhook",
-  express.raw({ type: "*/*" }),
-  async (req, res) => {
-    try {
-      const { CASHFREE_SECRET_KEY } = getEnvVars();
-      const signature = req.headers["x-webhook-signature"];
-      const timestamp = req.headers["x-webhook-timestamp"];
-      const rawBody = req.body.toString("utf8");
+router.post("/webhook", async (req, res) => {
+  try {
+    const { CASHFREE_SECRET_KEY } = getEnvVars();
+    const signature = req.headers["x-webhook-signature"];
+    const timestamp = req.headers["x-webhook-timestamp"];
+    const rawBody = req.rawBody;
 
-      const expected = crypto
-        .createHmac("sha256", CASHFREE_SECRET_KEY)
-        .update(timestamp + rawBody)
-        .digest("base64");
-
-      if (!signature || signature !== expected) {
-        return res.status(401).send("Invalid signature");
-      }
-
-      const payload = JSON.parse(rawBody);
-      const cashfreeOrderId = payload?.data?.order?.order_id;
-
-      if (cashfreeOrderId) {
-        await finalizePayment(cashfreeOrderId);
-      }
-      return res.status(200).send("OK");
-    } catch (error) {
-      console.error("Webhook error:", error.response?.data || error.message);
-      return res.status(500).send("Error");
+    if (!rawBody || !signature || !timestamp) {
+      return res.status(400).send("Bad request");
     }
+
+    const expected = crypto
+      .createHmac("sha256", CASHFREE_SECRET_KEY)
+      .update(timestamp + rawBody)
+      .digest("base64");
+
+    if (signature !== expected) {
+      return res.status(401).send("Invalid signature");
+    }
+
+    const payload = JSON.parse(rawBody);
+    const cashfreeOrderId = payload?.data?.order?.order_id;
+
+    if (cashfreeOrderId) {
+      await finalizePayment(cashfreeOrderId);
+    }
+    return res.status(200).send("OK");
+  } catch (error) {
+    console.error("Webhook error:", error.response?.data || error.message);
+    return res.status(500).send("Error");
   }
-);
+});
 
 module.exports = router;
