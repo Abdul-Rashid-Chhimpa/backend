@@ -2,7 +2,9 @@ const express = require("express");
 const router = express.Router();
 const axios = require("axios");
 
-// Read process.env directly inside request or trim values
+// ======================================================
+// ENV HELPER
+// ======================================================
 const getEnvVars = () => {
   const CASHFREE_APP_ID = (process.env.CASHFREE_APP_ID || "").trim();
   const CASHFREE_SECRET_KEY = (process.env.CASHFREE_SECRET_KEY || "").trim();
@@ -16,28 +18,51 @@ const getEnvVars = () => {
   return { CASHFREE_APP_ID, CASHFREE_SECRET_KEY, BASE_URL };
 };
 
-// Create Order & Get payment_session_id
+// ======================================================
+// CREATE PAYMENT SESSION
+// ======================================================
 router.post("/create-session", async (req, res) => {
   try {
     const { CASHFREE_APP_ID, CASHFREE_SECRET_KEY, BASE_URL } = getEnvVars();
 
-    // Check if credentials exist
     if (!CASHFREE_APP_ID || !CASHFREE_SECRET_KEY) {
-      console.error("ERROR: Cashfree Credentials missing in process.env");
+      console.error("ERROR: Cashfree Credentials missing");
       return res.status(500).json({
         success: false,
         message: "Server Configuration Error: Cashfree keys are missing.",
       });
     }
 
-    const { amount, customerId, customerPhone, customerName, customerEmail } = req.body;
+    const {
+      amount,
+      customerId,
+      customerPhone,
+      customerName,
+      customerEmail,
+      orderId, // ← Database order _id jo frontend se aayega
+    } = req.body;
 
-    // Sanitize phone number (Keep exact last 10 digits)
+    if (!amount || amount <= 0) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid amount",
+      });
+    }
+
+    // Phone sanitize
     const rawPhone = String(customerPhone || "9999999999").replace(/\D/g, "");
-    const formattedPhone = rawPhone.length >= 10 ? rawPhone.slice(-10) : "9999999999";
+    const formattedPhone =
+      rawPhone.length >= 10 ? rawPhone.slice(-10) : "9999999999";
+
+    // Cashfree order_id
+    // Agar frontend se database orderId aaya hai to usko use karo
+    // warna naya generate karo
+    const cashfreeOrderId = orderId
+      ? `order_${orderId}`
+      : `order_${Date.now()}`;
 
     const orderData = {
-      order_id: "order_" + Date.now(),
+      order_id: cashfreeOrderId,
       order_amount: Number(amount),
       order_currency: "INR",
       customer_details: {
@@ -47,7 +72,10 @@ router.post("/create-session", async (req, res) => {
         customer_phone: formattedPhone,
       },
       order_meta: {
-        return_url: "https://www.pedwal.in/order-status?order_id={order_id}",
+        // Payment ke baad user yahan redirect hoga
+        return_url: `https://www.pedwal.in/order-status?order_id={order_id}`,
+        // Optional: notify_url (webhook) bhi add kar sakte ho
+        // notify_url: "https://backend-3-axez.onrender.com/api/payments/webhook",
       },
     };
 
@@ -60,14 +88,18 @@ router.post("/create-session", async (req, res) => {
       },
     });
 
-    res.status(200).json({
+    return res.status(200).json({
       success: true,
       payment_session_id: response.data.payment_session_id,
-      order_id: response.data.order_id,
+      order_id: response.data.order_id, // Cashfree order_id
+      cf_order_id: response.data.cf_order_id,
     });
   } catch (error) {
-    console.error("Cashfree Session Error Response:", error.response?.data || error.message);
-    res.status(500).json({
+    console.error(
+      "Cashfree Session Error:",
+      error.response?.data || error.message
+    );
+    return res.status(500).json({
       success: false,
       message: "Failed to create payment session",
       error: error.response?.data || error.message,
@@ -75,11 +107,20 @@ router.post("/create-session", async (req, res) => {
   }
 });
 
-// Verify Payment Status
+// ======================================================
+// VERIFY PAYMENT STATUS
+// ======================================================
 router.get("/verify/:orderId", async (req, res) => {
   try {
     const { CASHFREE_APP_ID, CASHFREE_SECRET_KEY, BASE_URL } = getEnvVars();
     const { orderId } = req.params;
+
+    if (!orderId) {
+      return res.status(400).json({
+        success: false,
+        message: "Order ID is required",
+      });
+    }
 
     const response = await axios.get(`${BASE_URL}/orders/${orderId}`, {
       headers: {
@@ -89,12 +130,16 @@ router.get("/verify/:orderId", async (req, res) => {
       },
     });
 
-    res.status(200).json({
+    return res.status(200).json({
       success: true,
       data: response.data,
     });
   } catch (error) {
-    res.status(500).json({
+    console.error(
+      "Payment verification error:",
+      error.response?.data || error.message
+    );
+    return res.status(500).json({
       success: false,
       message: "Payment verification failed",
       error: error.response?.data || error.message,
