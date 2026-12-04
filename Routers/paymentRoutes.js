@@ -218,7 +218,7 @@ router.post("/create-session", async (req, res) => {
         blocked: true,
         blockedUntil,
         message:
-          "Aapki payment 3 baar fail ho chuki hai. Security ke liye 24 ghante tak payment block hai. Baad mein try karein.",
+          "Your payment failed 3 times. For security, payments are blocked for 24 hours. Please try again later.",
       });
     }
 
