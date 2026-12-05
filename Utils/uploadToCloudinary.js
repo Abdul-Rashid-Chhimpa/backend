@@ -8,7 +8,7 @@ cloudinary.config({
 });
 
 // Memory storage taaki Render / cloud par local disk ki zaroorat na pade
-export const uploadBiltyMemory = multer({
+const uploadBiltyMemory = multer({
   storage: multer.memoryStorage(),
   limits: { fileSize: 5 * 1024 * 1024 }, // 5 MB
   fileFilter: (_req, file, cb) => {
@@ -20,7 +20,7 @@ export const uploadBiltyMemory = multer({
   },
 });
 
-export function uploadBufferToCloudinary(buffer, folder = "bilty") {
+function uploadBufferToCloudinary(buffer, folder = "order_bilties") {
   return new Promise((resolve, reject) => {
     const stream = cloudinary.uploader.upload_stream(
       {
