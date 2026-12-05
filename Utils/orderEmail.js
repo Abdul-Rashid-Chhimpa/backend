@@ -1,24 +1,4 @@
-// ======================================================
-// orderEmail.js   (BACKEND – put it next to your payment routes)
-//
-// Sends, right after a payment is verified as SUCCESS:
-//   1) Customer  -> order confirmation (all order + product details & images)
-//   2) Admin     -> new order mail (all order + product details & images)
-//
-// Install:   npm i nodemailer
-//
-// .env needed:
-//   MAIL_USER=pedwalifecreation4u@gmail.com
-//   MAIL_PASS=<gmail app password>          (Google account -> Security -> App passwords)
-//   ADMIN_EMAIL=pedwalifecreation4u@gmail.com   (optional, defaults to MAIL_USER)
-//   FRONTEND_URL=https://pedwal.in              (used for relative image URLs if needed)
-// ======================================================
-
-const nodemailer = require("nodemailer");
-
-// ------------------------------------------------------
-// SETTINGS
-// ------------------------------------------------------
+const { Resend } = require("resend");
 
 const INVOICE_PREFIX = "PLC";
 const COMPANY_STATE = "rajasthan";
@@ -31,10 +11,6 @@ const COMPANY = {
   phone: "+91 9887663598, +91 7412945826",
   gstin: "08AMKPA3583G1Z2",
 };
-
-// ------------------------------------------------------
-// SMALL HELPERS
-// ------------------------------------------------------
 
 const escapeHtml = (value) =>
   String(value ?? "")
@@ -60,10 +36,6 @@ const getFinancialYearLabel = (dateValue) => {
   const startYear = d.getMonth() >= 3 ? d.getFullYear() : d.getFullYear() - 1;
   return `${String(startYear).slice(-2)}-${String(startYear + 1).slice(-2)}`;
 };
-
-// ------------------------------------------------------
-// INVOICE NUMBER – same serial logic as the website
-// ------------------------------------------------------
 
 const getInvoiceNumber = async (OrderModel, order) => {
   if (order.invoiceNumber) return order.invoiceNumber;
@@ -94,10 +66,6 @@ const getInvoiceNumber = async (OrderModel, order) => {
 
   return result;
 };
-
-// ------------------------------------------------------
-// CUSTOMER & PRODUCT HELPERS
-// ------------------------------------------------------
 
 const getCustomer = (order) => {
   const ship =
@@ -175,10 +143,6 @@ const getProductImageUrl = (item) => {
   const cleanPath = raw.replace(/^\/+/, "");
   return `${baseUrl}/${cleanPath}`;
 };
-
-// ------------------------------------------------------
-// EMAIL BODY (order + product details with product images)
-// ------------------------------------------------------
 
 const buildOrderSummaryHtml = ({ order, invoiceNumber, intro, audience }) => {
   const customer = getCustomer(order);
@@ -310,41 +274,41 @@ const buildOrderSummaryHtml = ({ order, invoiceNumber, intro, audience }) => {
   </div>`;
 };
 
-// ------------------------------------------------------
-// MAIL TRANSPORT
-// ------------------------------------------------------
+let cachedResend = null;
+let cachedApiKey = "";
 
-let cachedTransporter = null;
-let cachedAuthKey = "";
+const getResendClient = () => {
+  const apiKey = process.env.RESEND_API_KEY;
+  if (!apiKey) return null;
 
-const getTransporter = () => {
-  const user = process.env.MAIL_USER;
-  const pass = process.env.MAIL_PASS;
-  const authKey = `${user || ""}::${pass || ""}`;
-
-  if (cachedTransporter && cachedAuthKey === authKey) {
-    return cachedTransporter;
+  if (cachedResend && cachedApiKey === apiKey) {
+    return cachedResend;
   }
 
-  cachedAuthKey = authKey;
-  cachedTransporter = nodemailer.createTransport({
-    service: "gmail",
-    auth: { user, pass },
-  });
-
-  return cachedTransporter;
+  cachedApiKey = apiKey;
+  cachedResend = new Resend(apiKey);
+  return cachedResend;
 };
 
-// ------------------------------------------------------
-// MAIN: call this once after the order is created (payment SUCCESS)
-// ------------------------------------------------------
+const getFromAddress = (displayName) => {
+  const configured = String(process.env.RESEND_FROM_EMAIL || "").trim();
+  if (!configured) return "";
+  if (configured.includes("<") && configured.includes(">")) {
+    return configured;
+  }
+  return `"${displayName}" <${configured}>`;
+};
 
 const sendOrderEmails = async (orderDoc, OrderModel) => {
   const result = { customer: false, admin: false };
 
   try {
-    if (!process.env.MAIL_USER || !process.env.MAIL_PASS) {
-      console.warn("MAIL_USER / MAIL_PASS missing – order emails skipped");
+    const resend = getResendClient();
+    const fromCustomer = getFromAddress(COMPANY.name);
+    const fromAdmin = getFromAddress(`${COMPANY.name} Orders`);
+
+    if (!resend || !fromCustomer) {
+      console.warn("RESEND_API_KEY / RESEND_FROM_EMAIL missing – order emails skipped");
       return result;
     }
 
@@ -354,16 +318,15 @@ const sendOrderEmails = async (orderDoc, OrderModel) => {
         : orderDoc || {};
 
     const invoiceNumber = await getInvoiceNumber(OrderModel, order);
-    const mail = getTransporter();
     const customer = getCustomer(order);
     const shortId = String(order._id || "").slice(-8).toUpperCase();
+    const adminRecipient = process.env.ADMIN_EMAIL || COMPANY.email;
 
-    // ---------- 1) CUSTOMER ----------
     if (customer.email) {
       try {
-        await mail.sendMail({
-          from: `"${COMPANY.name}" <${process.env.MAIL_USER}>`,
-          to: customer.email,
+        const { error } = await resend.emails.send({
+          from: fromCustomer,
+          to: [customer.email],
           subject: `Order Confirmed #${shortId} – Payment Successful | ${COMPANY.name}`,
           html: buildOrderSummaryHtml({
             order,
@@ -376,32 +339,41 @@ const sendOrderEmails = async (orderDoc, OrderModel) => {
           }),
         });
 
-        result.customer = true;
+        if (error) {
+          console.error("Customer order email (Resend) failed:", error);
+        } else {
+          result.customer = true;
+        }
       } catch (err) {
         console.error("Customer order email failed:", err.message);
       }
     }
 
-    // ---------- 2) ADMIN ----------
-    try {
-      await mail.sendMail({
-        from: `"${COMPANY.name} Orders" <${process.env.MAIL_USER}>`,
-        to: process.env.ADMIN_EMAIL || process.env.MAIL_USER,
-        subject: `New Paid Order #${shortId} – ${customer.name} – ${inr(order.totalAmount)}`,
-        html: buildOrderSummaryHtml({
-          order,
-          invoiceNumber,
-          audience: "admin",
-          intro: {
-            title: "New order received",
-            text: "A customer has completed the payment. Ordered product details are below.",
-          },
-        }),
-      });
+    if (adminRecipient) {
+      try {
+        const { error } = await resend.emails.send({
+          from: fromAdmin,
+          to: [adminRecipient],
+          subject: `New Paid Order #${shortId} – ${customer.name} – ${inr(order.totalAmount)}`,
+          html: buildOrderSummaryHtml({
+            order,
+            invoiceNumber,
+            audience: "admin",
+            intro: {
+              title: "New order received",
+              text: "A customer has completed the payment. Ordered product details are below.",
+            },
+          }),
+        });
 
-      result.admin = true;
-    } catch (err) {
-      console.error("Admin order email failed:", err.message);
+        if (error) {
+          console.error("Admin order email (Resend) failed:", error);
+        } else {
+          result.admin = true;
+        }
+      } catch (err) {
+        console.error("Admin order email failed:", err.message);
+      }
     }
   } catch (err) {
     console.error("sendOrderEmails error:", err);
