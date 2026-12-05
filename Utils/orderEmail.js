@@ -278,7 +278,8 @@ let cachedResend = null;
 let cachedApiKey = "";
 
 const getResendClient = () => {
-  const apiKey = process.env.RESEND_API_KEY;
+  const apiKey =
+    process.env.Email_Key || process.env.RESEND_API_KEY || process.env.Key;
   if (!apiKey) return null;
 
   if (cachedResend && cachedApiKey === apiKey) {
@@ -291,7 +292,14 @@ const getResendClient = () => {
 };
 
 const getFromAddress = (displayName) => {
-  const configured = String(process.env.RESEND_FROM_EMAIL || "").trim();
+  const configured = String(
+    process.env.RESEND_FROM_EMAIL ||
+      process.env.EMAIL_FROM ||
+      (process.env.NODE_ENV === "production"
+        ? "noreply@pedwal.in"
+        : "onboarding@resend.dev")
+  ).trim();
+
   if (!configured) return "";
   if (configured.includes("<") && configured.includes(">")) {
     return configured;
@@ -308,7 +316,9 @@ const sendOrderEmails = async (orderDoc, OrderModel) => {
     const fromAdmin = getFromAddress(`${COMPANY.name} Orders`);
 
     if (!resend || !fromCustomer) {
-      console.warn("RESEND_API_KEY / RESEND_FROM_EMAIL missing – order emails skipped");
+      console.warn(
+        "Email_Key / RESEND_API_KEY / RESEND_FROM_EMAIL missing – order emails skipped"
+      );
       return result;
     }
 
