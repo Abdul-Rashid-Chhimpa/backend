@@ -278,7 +278,7 @@ let cachedResend = null;
 let cachedApiKey = "";
 
 const getResendClient = () => {
-  const apiKey = process.env.RESEND_API_KEY;
+  const apiKey = process.env.Email_Key;
   if (!apiKey) return null;
 
   if (cachedResend && cachedApiKey === apiKey) {
