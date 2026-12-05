@@ -57,7 +57,7 @@ exports.confirmOrder = async (req, res) => {
         deletedByUser: false, // Ensures bill unlocks on user dashboard
         confirmedAt: new Date(),
       },
-      { new: true }
+      { returnDocument: 'after' }
     );
 
     if (!updatedOrder) {
@@ -183,7 +183,7 @@ exports.deleteUserOrder = async (req, res) => {
     const updatedOrder = await Order.findByIdAndUpdate(
       id,
       { deletedByUser: true },
-      { new: true }
+      { returnDocument: 'after'}
     );
 
     if (!updatedOrder) {
