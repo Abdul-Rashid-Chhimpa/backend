@@ -17,7 +17,7 @@ const escapeHtml = (value) =>
     .replace(/&/g, "&")
     .replace(/</g, "<")
     .replace(/>/g, ">")
-    .replace(/"/g, "&" + "quot;");
+    .replace(/"/g, """);
 
 const inr = (n) =>
   `Rs. ${Number(n || 0).toLocaleString("en-IN", {
@@ -144,8 +144,7 @@ const getProductImageUrl = (item) => {
   return `${baseUrl}/${cleanPath}`;
 };
 
-const buildOrderSummaryHtml = ({ order, invoiceNumber, intro, audience }) => {
-  const customer = getCustomer(order);
+const computeTotals = (order, customer) => {
   const items = order.items || [];
   const isIntraState = isRajasthanState(customer.state, customer.stateCode);
 
@@ -164,6 +163,14 @@ const buildOrderSummaryHtml = ({ order, invoiceNumber, intro, audience }) => {
     items.reduce((a, it) => a + lineTransport(it), 0) + positive(order.shippingCharge);
 
   const grandTotal = Number(order.totalAmount || subtotal + gstTotal + transport);
+
+  return { items, isIntraState, subtotal, gstTotal, transport, grandTotal };
+};
+
+const buildOrderSummaryHtml = ({ order, invoiceNumber, intro, audience }) => {
+  const customer = getCustomer(order);
+  const { items, isIntraState, subtotal, gstTotal, transport, grandTotal } =
+    computeTotals(order, customer);
 
   const itemRows = items
     .map((it) => {
@@ -230,7 +237,7 @@ const buildOrderSummaryHtml = ({ order, invoiceNumber, intro, audience }) => {
         <p style="margin:0 0 16px;color:#6B7280;font-size:14px;">${escapeHtml(intro.text)}</p>
 
         <div style="background:#E4F3E9;border:1px solid #B7DFC4;color:#1D7A43;border-radius:10px;padding:10px 12px;font-weight:bold;font-size:14px;margin-bottom:16px;">
-          Payment Successful
+          Payment Successful · Bill Attached
         </div>
 
         <p style="margin:0 0 4px;"><b>Order ID:</b> ${String(order._id).slice(-8).toUpperCase()}</p>
@@ -272,6 +279,115 @@ const buildOrderSummaryHtml = ({ order, invoiceNumber, intro, audience }) => {
       </div>
     </div>
   </div>`;
+};
+
+const buildBillAttachment = (order, invoiceNumber) => {
+  const customer = getCustomer(order);
+  const { items, isIntraState, subtotal, gstTotal, transport, grandTotal } =
+    computeTotals(order, customer);
+
+  const orderDate = new Date(order.createdAt || Date.now()).toLocaleString("en-IN", {
+    dateStyle: "medium",
+    timeStyle: "short",
+    timeZone: "Asia/Kolkata",
+  });
+
+  const rows = items
+    .map((it, idx) => {
+      const qty = Number(it.quantity || 1);
+      const unitPrice = Number(it.price || 0);
+      const lineAmount = unitPrice * qty;
+      const rate = gstRateOf(it);
+      const itemTransport = lineTransport(it);
+      return `
+      <tr>
+        <td>${idx + 1}</td>
+        <td><b>${escapeHtml(it.title || it.name || "Product")}</b><br/><small>HSN: ${escapeHtml(it.hsnCode || "-")} | Unit: ${escapeHtml(it.unit || "PCS")}</small></td>
+        <td style="text-align:center;">${qty}</td>
+        <td style="text-align:right;">${inr(unitPrice)}</td>
+        <td style="text-align:center;">${rate}%</td>
+        <td style="text-align:right;">${inr(itemTransport)}</td>
+        <td style="text-align:right;"><b>${inr(lineAmount)}</b></td>
+      </tr>`;
+    })
+    .join("");
+
+  const billHtml = `<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <title>Invoice ${escapeHtml(invoiceNumber)}</title>
+  <style>
+    body { font-family: Arial, sans-serif; color: #15181C; margin: 24px; }
+    .box { max-width: 800px; margin: auto; border: 1px solid #D1D5DB; padding: 24px; border-radius: 8px; }
+    .top { display: flex; justify-content: space-between; border-bottom: 2px solid #15181C; padding-bottom: 12px; margin-bottom: 16px; }
+    table { width: 100%; border-collapse: collapse; margin-top: 12px; font-size: 13px; }
+    th, td { border: 1px solid #D1D5DB; padding: 8px; }
+    th { background: #F3F4F6; text-align: left; }
+    .totals { width: 320px; margin-left: auto; margin-top: 14px; font-size: 14px; }
+    .totals td { border: none; padding: 4px 6px; }
+    .grand td { border-top: 1px solid #15181C; font-weight: bold; font-size: 15px; }
+    @media print { .no-print { display: none; } }
+  </style>
+</head>
+<body>
+  <div class="box">
+    <div class="top">
+      <div>
+        <h2 style="margin:0;">${escapeHtml(COMPANY.name)}</h2>
+        <div>${escapeHtml(COMPANY.address)}</div>
+        <div>GSTIN: ${escapeHtml(COMPANY.gstin)}</div>
+        <div>${escapeHtml(COMPANY.email)} | ${escapeHtml(COMPANY.phone)}</div>
+      </div>
+      <div style="text-align:right;">
+        <h3 style="margin:0;">TAX INVOICE / BILL</h3>
+        <div><b>Invoice No.:</b> ${escapeHtml(invoiceNumber)}</div>
+        <div><b>Order ID:</b> ${String(order._id).slice(-8).toUpperCase()}</div>
+        <div><b>Date:</b> ${escapeHtml(orderDate)}</div>
+        ${order.paymentId ? `<div><b>Txn ID:</b> ${escapeHtml(order.paymentId)}</div>` : ""}
+      </div>
+    </div>
+
+    <div style="margin-bottom:14px;font-size:13px;">
+      <b>Billed / Shipped To:</b> ${escapeHtml(customer.name)} (${escapeHtml(customer.phone)})<br/>
+      <b>Address:</b> ${escapeHtml(customer.address)}, ${escapeHtml(customer.state)}<br/>
+      <b>Customer GSTIN:</b> ${escapeHtml(customer.gstin)}
+    </div>
+
+    <table>
+      <thead>
+        <tr>
+          <th>#</th>
+          <th>Item</th>
+          <th style="text-align:center;">Qty</th>
+          <th style="text-align:right;">Rate</th>
+          <th style="text-align:center;">GST</th>
+          <th style="text-align:right;">Transport</th>
+          <th style="text-align:right;">Amount</th>
+        </tr>
+      </thead>
+      <tbody>${rows}</tbody>
+    </table>
+
+    <table class="totals">
+      <tr><td>Subtotal</td><td style="text-align:right;">${inr(subtotal)}</td></tr>
+      <tr><td>GST (${isIntraState ? "CGST + SGST" : "IGST"})</td><td style="text-align:right;">${inr(gstTotal)}</td></tr>
+      <tr><td>Transport</td><td style="text-align:right;">${inr(transport)}</td></tr>
+      <tr class="grand"><td>Total Paid</td><td style="text-align:right;">${inr(grandTotal)}</td></tr>
+    </table>
+
+    <p class="no-print" style="margin-top:18px;font-size:12px;color:#6B7280;">
+      Tip: Open this file in any browser and press Ctrl+P / Cmd+P to print or save as PDF.
+    </p>
+  </div>
+</body>
+</html>`;
+
+  const safeInvoice = String(invoiceNumber || "bill").replace(/[^a-zA-Z0-9_-]/g, "_");
+  return {
+    filename: `Invoice-${safeInvoice}.html`,
+    content: Buffer.from(billHtml, "utf-8").toString("base64"),
+  };
 };
 
 let cachedResend = null;
@@ -331,6 +447,7 @@ const sendOrderEmails = async (orderDoc, OrderModel) => {
     const customer = getCustomer(order);
     const shortId = String(order._id || "").slice(-8).toUpperCase();
     const adminRecipient = process.env.ADMIN_EMAIL || COMPANY.email;
+    const attachments = [buildBillAttachment(order, invoiceNumber)];
 
     if (customer.email) {
       try {
@@ -338,13 +455,14 @@ const sendOrderEmails = async (orderDoc, OrderModel) => {
           from: fromCustomer,
           to: [customer.email],
           subject: `Order Confirmed #${shortId} – Payment Successful | ${COMPANY.name}`,
+          attachments,
           html: buildOrderSummaryHtml({
             order,
             invoiceNumber,
             audience: "customer",
             intro: {
               title: `Thank you for your order, ${customer.name}!`,
-              text: "We have received your payment. Here are your ordered product details.",
+              text: "We have received your payment. Here are your ordered product details and attached bill.",
             },
           }),
         });
@@ -365,13 +483,14 @@ const sendOrderEmails = async (orderDoc, OrderModel) => {
           from: fromAdmin,
           to: [adminRecipient],
           subject: `New Paid Order #${shortId} – ${customer.name} – ${inr(order.totalAmount)}`,
+          attachments,
           html: buildOrderSummaryHtml({
             order,
             invoiceNumber,
             audience: "admin",
             intro: {
               title: "New order received",
-              text: "A customer has completed the payment. Ordered product details are below.",
+              text: "A customer has completed the payment. Ordered product details and bill are attached.",
             },
           }),
         });
@@ -396,4 +515,5 @@ module.exports = {
   sendOrderEmails,
   getInvoiceNumber,
   buildOrderSummaryHtml,
+  buildBillAttachment,
 };
