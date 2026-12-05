@@ -1,5 +1,28 @@
 const mongoose = require("mongoose");
 
+const biltySchema = new mongoose.Schema(
+  {
+    transportName: {
+      type: String,
+      trim: true,
+      default: "",
+    },
+    biltyNumber: {
+      type: String,
+      trim: true,
+      default: "",
+    },
+    date: {
+      type: Date,
+    },
+    image: {
+      type: String,
+      default: "",
+    },
+  },
+  { _id: false }
+);
+
 const orderSchema = new mongoose.Schema(
   {
     userId: {
@@ -69,6 +92,12 @@ const orderSchema = new mongoose.Schema(
       type: String,
       default: "",
       trim: true,
+    },
+
+    // Transport bilty details + Cloudinary image URL
+    bilty: {
+      type: biltySchema,
+      default: () => ({}),
     },
 
     // User soft-delete tracking flag
