@@ -9,7 +9,7 @@ const PaymentBlock = require("../Models/PaymentBlock");
 
 // NEW: product stock updates on payment success
 // Change this path to match your actual Product model file name/location.
-const Product = require("../Models/Product");
+const Product = require("../Models/productdb");
 
 // NEW: order confirmation + bill emails (customer + admin)
 // File location: backend/utils/orderEmail.js  (change the path if yours is different)
