@@ -395,7 +395,7 @@ const protect = async (req, res, next) => {
     }
 
     const secret =
-      process.env.JWT_SECRET ||
+      process.env.jwt_secret ||
       process.env.JWT_SECRET_KEY ||
       process.env.SECRET_KEY ||
       process.env.TOKEN_SECRET;
