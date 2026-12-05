@@ -357,7 +357,7 @@ router.post("/webhook", async (req, res) => {
 // IMPORTANT: replace `protect` with your project's JWT middleware
 // (the one that verifies the token and sets req.user).
 // Until you do, adminOnly denies everybody, so payment data stays private.
-const protect = (req, res, next) => next(); // TODO: replace with your real auth middleware
+
 
 const adminOnly = (req, res, next) => {
   if (req.user && req.user.role === "admin") return next();
