@@ -466,7 +466,7 @@ router.put("/:id", upload.array("images", 10), async (req, res) => {
     }
 
     const updatedProduct = await Product.findByIdAndUpdate(id, updateData, {
-      new: true,
+      returnDocument: 'after',
       runValidators: true,
     });
 
