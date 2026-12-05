@@ -1,4 +1,3 @@
-
 const express = require("express");
 const multer = require("multer");
 const router = express.Router();
@@ -11,7 +10,9 @@ const {
   deleteBanner,
 } = bannerController;
 
-const { CloudinaryStorage } = require("multer-storage-cloudinary");
+// NEW: multer-storage-cloudinary@2.2.1 default-exports a plain function,
+// not a "CloudinaryStorage" class — so no destructuring and no "new".
+const cloudinaryStorage = require("multer-storage-cloudinary");
 const cloudinary = require("../Config/cloudinary");
 
 // Authentication middleware
@@ -36,12 +37,17 @@ const isAdmin = (req, res, next) => {
 };
 
 // Cloudinary storage configuration
-const storage = new CloudinaryStorage({
+// NOTE: v2.2.1's options are flat (not nested under "params"), and the
+// key is "allowedFormats" (camelCase), not "allowed_formats".
+const storage = cloudinaryStorage({
   cloudinary,
-  params: {
-    folder: "banners",
-    allowed_formats: ["jpg", "jpeg", "png", "webp"],
-    resource_type: "image",
+  folder: "banners",
+  allowedFormats: ["jpg", "jpeg", "png", "webp"],
+  filename: (req, file, cb) => {
+    const safeName = String(file.originalname || "banner")
+      .replace(/\.[^/.]+$/, "") // strip original extension, Cloudinary adds its own
+      .replace(/[^a-zA-Z0-9_-]/g, "_");
+    cb(undefined, `${Date.now()}-${safeName}`);
   },
 });
 
