@@ -293,6 +293,128 @@ router.put("/user-delete/:id", async (req, res) => {
   }
 });
 
+// ======================================================
+// UPLOAD / UPDATE BILTY DETAILS + CLOUDINARY IMAGE
+// ======================================================
+router.put(
+  "/bilty/:orderId",
+  uploadBiltyMemory.single("biltyImage"),
+  async (req, res) => {
+    try {
+      const { orderId } = req.params;
+
+      if (!mongoose.Types.ObjectId.isValid(orderId)) {
+        return res.status(400).json({
+          success: false,
+          message: "Invalid order ID",
+        });
+      }
+
+      const transportName = req.body.transportName?.trim();
+      const biltyNumber = req.body.biltyNumber?.trim();
+      const dateInput = req.body.date;
+      const removeImage =
+        req.body.removeImage === "true" || req.body.removeImage === true;
+
+      if (!transportName || !biltyNumber) {
+        return res.status(400).json({
+          success: false,
+          message: "Transport name and bilty number are required",
+        });
+      }
+
+      const order = await Order.findById(orderId);
+      if (!order) {
+        return res.status(404).json({
+          success: false,
+          message: "Order not found",
+        });
+      }
+
+      let imageUrl = removeImage ? "" : order.bilty?.image || "";
+
+      if (req.file) {
+        const uploaded = await uploadBufferToCloudinary(
+          req.file.buffer,
+          "order_bilties"
+        );
+        imageUrl = uploaded.secure_url;
+      }
+
+      const parsedDate = dateInput ? new Date(dateInput) : new Date();
+
+      order.bilty = {
+        transportName,
+        biltyNumber,
+        date: Number.isNaN(parsedDate.getTime()) ? new Date() : parsedDate,
+        image: imageUrl,
+      };
+
+      order.markModified("bilty");
+      await order.save();
+
+      return res.status(200).json({
+        success: true,
+        message: "Bilty details saved successfully",
+        bilty: order.bilty,
+        order,
+      });
+    } catch (error) {
+      console.error("Update Bilty Error:", error);
+      return res.status(500).json({
+        success: false,
+        message: error.message || "Server Error: Unable to save bilty details",
+      });
+    }
+  }
+);
+
+// ======================================================
+// DELETE BILTY DETAILS FROM ORDER
+// ======================================================
+router.delete("/bilty/:orderId", async (req, res) => {
+  try {
+    const { orderId } = req.params;
+
+    if (!mongoose.Types.ObjectId.isValid(orderId)) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid order ID",
+      });
+    }
+
+    const order = await Order.findById(orderId);
+    if (!order) {
+      return res.status(404).json({
+        success: false,
+        message: "Order not found",
+      });
+    }
+
+    order.bilty = {
+      transportName: "",
+      biltyNumber: "",
+      date: undefined,
+      image: "",
+    };
+
+    order.markModified("bilty");
+    await order.save();
+
+    return res.status(200).json({
+      success: true,
+      message: "Bilty details deleted successfully",
+      bilty: order.bilty,
+      order,
+    });
+  } catch (error) {
+    console.error("Delete Bilty Error:", error);
+    return res.status(500).json({
+      success: false,
+      message: error.message || "Server Error: Unable to delete bilty details",
+    });
+  }
+});
 // 2. ADMIN HARD DELETE
 router.delete("/:id", deleteOrder);
 router.delete("/delete/:id", deleteOrder);
