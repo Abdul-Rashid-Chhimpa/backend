@@ -179,7 +179,7 @@ const finalizePayment = async (cashfreeOrderId) => {
     const locked = await PendingPayment.findOneAndUpdate(
       { cashfreeOrderId, status: "PENDING" },
       { status: "SUCCESS" },
-      { new: true }
+      { returnDocument: 'after' }
     );
 
     if (!locked) {
@@ -228,7 +228,7 @@ const finalizePayment = async (cashfreeOrderId) => {
     const locked = await PendingPayment.findOneAndUpdate(
       { cashfreeOrderId, status: "PENDING" },
       { status: "FAILED" },
-      { new: true }
+      { returnDocument: 'after' }
     );
     if (locked) {
       await registerFailure(pending.user); // counted only once per session
