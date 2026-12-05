@@ -10,9 +10,10 @@
     "test": "echo \"Error: no test specified\" && exit 1"
   },
   "dependencies": {
+    "@sparticuz/chromium": "^158.0.0",
     "axios": "^1.20.0",
     "bcryptjs": "^3.0.3",
-    "cloudinary": "^1.41.3",
+    "cloudinary": "^2.11.0",
     "config": "^4.4.1",
     "cors": "^2.8.6",
     "dotenv": "^17.4.2",
@@ -22,11 +23,12 @@
     "jsonwebtoken": "^9.0.3",
     "mongoose": "^9.6.3",
     "multer": "^2.2.0",
-    "multer-storage-cloudinary": "^4.0.0",
-   "nodemailer": "^10.6.3",
-    "nodemon": "^3.1.14",
+    "multer-storage-cloudinary": "^2.2.1",
+    "nodemailer": "^10.6.3",
+    "nodemon": "^3.1.11",
     "pdfkit": "^0.19.1",
     "puppeteer": "^26.0.0",
+    "puppeteer-core": "^26.0.0",
     "rate-limit-redis": "^6.0.2",
     "resend": "^6.18.1"
   }
