@@ -59,7 +59,7 @@ const escapeHtml = (value) =>
     .replace(/&/g, "&")
     .replace(/</g, "<")
     .replace(/>/g, ">")
-    .replace(/"/g, """");
+    .replace(/"/g, "&" + "quot;");
 
 
 const fmt = (n) =>
