@@ -7,6 +7,10 @@ const Order = require("../Models/orderdetails");
 const PendingPayment = require("../Models/PendingPayment");
 const PaymentBlock = require("../Models/PaymentBlock");
 
+// NEW: product stock updates on payment success
+// Change this path to match your actual Product model file name/location.
+const Product = require("../Models/Product");
+
 // NEW: order confirmation + bill emails (customer + admin)
 // File location: backend/utils/orderEmail.js  (change the path if yours is different)
 const { sendOrderEmails } = require("../Utils/orderEmail");
@@ -83,6 +87,44 @@ const resetFailures = async (userId) => {
     { user: String(userId) },
     { failedCount: 0, blockedUntil: null }
   );
+};
+
+// ======================================================
+// STOCK HELPER (NEW)
+// Decrements Product.stock for every item in the order, in one bulk write.
+// The $gte guard stops stock from ever going negative under a race
+// condition; if an item can't be matched (stock ran out meanwhile, or the
+// id didn't match) it's simply skipped and logged — it never blocks or
+// reverses an already-paid order.
+// ======================================================
+const applyStockDecrement = async (orderId, items) => {
+  const list = Array.isArray(items) ? items : [];
+  if (list.length === 0) return;
+
+  const bulkOps = list
+    .filter((it) => it && it.id)
+    .map((it) => ({
+      updateOne: {
+        filter: { _id: it.id, stock: { $gte: Number(it.quantity || 1) } },
+        update: { $inc: { stock: -Number(it.quantity || 1) } },
+      },
+    }));
+
+  if (bulkOps.length === 0) return;
+
+  try {
+    const bulkResult = await Product.bulkWrite(bulkOps);
+    console.log(
+      `Stock updated for order ${orderId}: matched=${bulkResult.matchedCount}, modified=${bulkResult.modifiedCount}`
+    );
+    if (bulkResult.matchedCount < bulkOps.length) {
+      console.warn(
+        `Stock mismatch on order ${orderId}: expected ${bulkOps.length} updates, matched ${bulkResult.matchedCount}`
+      );
+    }
+  } catch (stockErr) {
+    console.error("Stock update error:", stockErr.message);
+  }
 };
 
 // ======================================================
@@ -201,6 +243,11 @@ const finalizePayment = async (cashfreeOrderId) => {
         ? String(successPayment.cf_payment_id)
         : undefined,
     });
+
+    // NEW: decrement stock for every ordered item.
+    // Runs only once per payment because it's inside the atomic lock above,
+    // so the verify route and the webhook can never double-decrement.
+    await applyStockDecrement(newOrder._id, pending.orderPayload?.items);
 
     locked.finalOrderId = newOrder._id;
     await locked.save();
