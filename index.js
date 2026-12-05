@@ -1,6 +1,8 @@
+const dotenv = require("dotenv");
+dotenv.config();
+
 const express = require("express");
 const cors = require("cors");
-const dotenv = require("dotenv");
 const mongoose = require("mongoose");
 const fs = require("fs");
 const path = require("path");
@@ -8,7 +10,6 @@ const rateLimit = require("express-rate-limit");
 const Redis = require("ioredis");
 const { RedisStore } = require("rate-limit-redis");
 const Order = require("./Models/orderdetails");
-dotenv.config();
 
 const app = express();
 app.set("trust proxy", 1); // Render proxy ke peeche
@@ -270,7 +271,6 @@ app.use("/api/users", userRoutes);
 app.use("/api", userRoutes);
 app.use("/api", settingsRoutes);
 app.use("/api", categoryRoutes);
-
 app.use("/api/products", productsCacheAndSyncMiddleware, ProductRoutes);
 
 // Error handler (multer / cors / rate-limit errors yahan aayenge)
