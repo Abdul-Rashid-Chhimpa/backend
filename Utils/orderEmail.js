@@ -1,5 +1,6 @@
 const { Resend } = require("resend");
-
+// NEW: renders the bill HTML into a real PDF file (instead of an .html file)
+const puppeteer = require("puppeteer");
 
 const INVOICE_PREFIX = "PLC";
 const COMPANY_STATE = "rajasthan";
@@ -11,6 +12,7 @@ const COMPANY = {
   email: "pedwalifecreation4u@gmail.com",
   phone: "+91 9887663598, +91 7412945826",
   gstin: "08AMKPA3583G1Z2",
+  website: "https://www.pedwal.in", // NEW
 };
 
 const escapeHtml = (value) =>
@@ -168,6 +170,13 @@ const computeTotals = (order, customer) => {
   return { items, isIntraState, subtotal, gstTotal, transport, grandTotal };
 };
 
+// ======================================================
+// EMAIL BODY (shown inside the mail client, e.g. Gmail on mobile)
+// NEW: the product table is wrapped in a horizontally-scrollable div so
+// it never gets squished/cut off on narrow mobile screens — it scrolls
+// sideways instead. A minimum table width forces that scroll to kick in
+// rather than letting columns collapse unreadably.
+// ======================================================
 const buildOrderSummaryHtml = ({ order, invoiceNumber, intro, audience }) => {
   const customer = getCustomer(order);
   const { items, isIntraState, subtotal, gstTotal, transport, grandTotal } =
@@ -194,17 +203,17 @@ const buildOrderSummaryHtml = ({ order, invoiceNumber, intro, audience }) => {
         <td style="padding:10px 8px;border-bottom:1px solid #E6E8EB;vertical-align:top;width:72px;">
           ${imageHtml}
         </td>
-        <td style="padding:10px 8px;border-bottom:1px solid #E6E8EB;vertical-align:top;">
+        <td style="padding:10px 8px;border-bottom:1px solid #E6E8EB;vertical-align:top;min-width:140px;">
           <div style="font-weight:bold;color:#15181C;font-size:13px;margin-bottom:3px;">${title}</div>
           <div style="font-size:11px;color:#6B7280;">
             Unit: ${escapeHtml(unit)}${hsn ? ` · HSN: ${escapeHtml(hsn)}` : ""}
           </div>
         </td>
-        <td style="padding:10px 8px;border-bottom:1px solid #E6E8EB;text-align:center;vertical-align:top;">${qty}</td>
-        <td style="padding:10px 8px;border-bottom:1px solid #E6E8EB;text-align:right;vertical-align:top;">${inr(unitPrice)}</td>
-        <td style="padding:10px 8px;border-bottom:1px solid #E6E8EB;text-align:center;vertical-align:top;">${rate}%</td>
-        <td style="padding:10px 8px;border-bottom:1px solid #E6E8EB;text-align:right;vertical-align:top;">${inr(itemTransport)}</td>
-        <td style="padding:10px 8px;border-bottom:1px solid #E6E8EB;text-align:right;font-weight:bold;vertical-align:top;">${inr(lineAmount)}</td>
+        <td style="padding:10px 8px;border-bottom:1px solid #E6E8EB;text-align:center;vertical-align:top;white-space:nowrap;">${qty}</td>
+        <td style="padding:10px 8px;border-bottom:1px solid #E6E8EB;text-align:right;vertical-align:top;white-space:nowrap;">${inr(unitPrice)}</td>
+        <td style="padding:10px 8px;border-bottom:1px solid #E6E8EB;text-align:center;vertical-align:top;white-space:nowrap;">${rate}%</td>
+        <td style="padding:10px 8px;border-bottom:1px solid #E6E8EB;text-align:right;vertical-align:top;white-space:nowrap;">${inr(itemTransport)}</td>
+        <td style="padding:10px 8px;border-bottom:1px solid #E6E8EB;text-align:right;font-weight:bold;vertical-align:top;white-space:nowrap;">${inr(lineAmount)}</td>
       </tr>`;
     })
     .join("");
@@ -238,7 +247,7 @@ const buildOrderSummaryHtml = ({ order, invoiceNumber, intro, audience }) => {
         <p style="margin:0 0 16px;color:#6B7280;font-size:14px;">${escapeHtml(intro.text)}</p>
 
         <div style="background:#E4F3E9;border:1px solid #B7DFC4;color:#1D7A43;border-radius:10px;padding:10px 12px;font-weight:bold;font-size:14px;margin-bottom:16px;">
-          Payment Successful · Bill Attached
+          Payment Successful · Bill Attached (PDF)
         </div>
 
         <p style="margin:0 0 4px;"><b>Order ID:</b> ${String(order._id).slice(-8).toUpperCase()}</p>
@@ -248,20 +257,24 @@ const buildOrderSummaryHtml = ({ order, invoiceNumber, intro, audience }) => {
         ${adminBlock}
         <p style="margin:0 0 16px;"><b>Delivery address:</b> ${escapeHtml(customer.name)}, ${escapeHtml(customer.address)}, ${escapeHtml(customer.state)}</p>
 
-        <table style="width:100%;border-collapse:collapse;font-size:13px;margin-bottom:16px;">
-          <thead>
-            <tr style="background:#F1F2EF;">
-              <th style="padding:8px;text-align:left;">Image</th>
-              <th style="padding:8px;text-align:left;">Product Details</th>
-              <th style="padding:8px;">Qty</th>
-              <th style="padding:8px;text-align:right;">Price</th>
-              <th style="padding:8px;">GST</th>
-              <th style="padding:8px;text-align:right;">Transport</th>
-              <th style="padding:8px;text-align:right;">Amount</th>
-            </tr>
-          </thead>
-          <tbody>${itemRows}</tbody>
-        </table>
+        <!-- NEW: scroll wrapper so the table scrolls sideways on mobile instead of getting cut off -->
+        <div style="width:100%;overflow-x:auto;-webkit-overflow-scrolling:touch;margin-bottom:16px;">
+          <table style="width:100%;min-width:560px;border-collapse:collapse;font-size:13px;">
+            <thead>
+              <tr style="background:#F1F2EF;">
+                <th style="padding:8px;text-align:left;white-space:nowrap;">Image</th>
+                <th style="padding:8px;text-align:left;white-space:nowrap;">Product Details</th>
+                <th style="padding:8px;white-space:nowrap;">Qty</th>
+                <th style="padding:8px;text-align:right;white-space:nowrap;">Price</th>
+                <th style="padding:8px;white-space:nowrap;">GST</th>
+                <th style="padding:8px;text-align:right;white-space:nowrap;">Transport</th>
+                <th style="padding:8px;text-align:right;white-space:nowrap;">Amount</th>
+              </tr>
+            </thead>
+            <tbody>${itemRows}</tbody>
+          </table>
+        </div>
+        <p style="margin:0 0 16px;font-size:11px;color:#6B7280;">Tip: swipe the table sideways on mobile to see all columns.</p>
 
         <table style="width:100%;font-size:14px;">
           <tr><td style="padding:3px 0;color:#6B7280;">Subtotal</td><td style="text-align:right;">${inr(subtotal)}</td></tr>
@@ -276,13 +289,19 @@ const buildOrderSummaryHtml = ({ order, invoiceNumber, intro, audience }) => {
 
       <div style="padding:14px 24px;background:#F1F2EF;font-size:12px;color:#6B7280;">
         ${escapeHtml(COMPANY.name)} · ${escapeHtml(COMPANY.address)}<br/>
-        ${escapeHtml(COMPANY.email)} · ${escapeHtml(COMPANY.phone)}
+        ${escapeHtml(COMPANY.email)} · ${escapeHtml(COMPANY.phone)}<br/>
+        <a href="${escapeHtml(COMPANY.website)}" style="color:#2B4A5E;text-decoration:none;font-weight:bold;">${escapeHtml(COMPANY.website.replace(/^https?:\/\//, ""))}</a>
       </div>
     </div>
   </div>`;
 };
 
-const buildBillAttachment = (order, invoiceNumber) => {
+// ======================================================
+// BILL HTML used as the source for the PDF (full invoice document,
+// fixed desktop-style width — this is a print-style document, not an
+// email-client view, so it is not built to be scrolled on a phone).
+// ======================================================
+const buildBillHtmlDocument = (order, invoiceNumber) => {
   const customer = getCustomer(order);
   const { items, isIntraState, subtotal, gstTotal, transport, grandTotal } =
     computeTotals(order, customer);
@@ -313,7 +332,7 @@ const buildBillAttachment = (order, invoiceNumber) => {
     })
     .join("");
 
-  const billHtml = `<!DOCTYPE html>
+  return `<!DOCTYPE html>
 <html>
 <head>
   <meta charset="utf-8" />
@@ -328,7 +347,7 @@ const buildBillAttachment = (order, invoiceNumber) => {
     .totals { width: 320px; margin-left: auto; margin-top: 14px; font-size: 14px; }
     .totals td { border: none; padding: 4px 6px; }
     .grand td { border-top: 1px solid #15181C; font-weight: bold; font-size: 15px; }
-    @media print { .no-print { display: none; } }
+    .site-link { color: #2B4A5E; text-decoration: none; font-weight: bold; }
   </style>
 </head>
 <body>
@@ -339,6 +358,7 @@ const buildBillAttachment = (order, invoiceNumber) => {
         <div>${escapeHtml(COMPANY.address)}</div>
         <div>GSTIN: ${escapeHtml(COMPANY.gstin)}</div>
         <div>${escapeHtml(COMPANY.email)} | ${escapeHtml(COMPANY.phone)}</div>
+        <div><a class="site-link" href="${escapeHtml(COMPANY.website)}">${escapeHtml(COMPANY.website.replace(/^https?:\/\//, ""))}</a></div>
       </div>
       <div style="text-align:right;">
         <h3 style="margin:0;">TAX INVOICE / BILL</h3>
@@ -376,19 +396,80 @@ const buildBillAttachment = (order, invoiceNumber) => {
       <tr><td>Transport</td><td style="text-align:right;">${inr(transport)}</td></tr>
       <tr class="grand"><td>Total Paid</td><td style="text-align:right;">${inr(grandTotal)}</td></tr>
     </table>
-
-    <p class="no-print" style="margin-top:18px;font-size:12px;color:#6B7280;">
-      Tip: Open this file in any browser and press Ctrl+P / Cmd+P to print or save as PDF.
-    </p>
   </div>
 </body>
 </html>`;
+};
 
+// ======================================================
+// Shared, reusable browser instance (NEW)
+// Launching Chromium is the slow/expensive part of PDF generation, so one
+// instance is kept alive and reused across every invoice instead of being
+// launched and closed for each email.
+// ======================================================
+let browserPromise = null;
+
+const getBrowser = async () => {
+  if (!browserPromise) {
+    browserPromise = puppeteer
+      .launch({
+        headless: "new",
+        args: [
+          "--no-sandbox",
+          "--disable-setuid-sandbox",
+          "--disable-dev-shm-usage",
+        ],
+      })
+      .catch((err) => {
+        browserPromise = null; // allow a retry on the next call
+        throw err;
+      });
+  }
+  return browserPromise;
+};
+
+// ======================================================
+// NEW: builds the bill as an actual PDF attachment (instead of an .html
+// file). Same look as before — same HTML/CSS — just rendered to PDF by a
+// headless Chromium instead of being left for the customer to print.
+// ======================================================
+const buildBillAttachment = async (order, invoiceNumber) => {
+  const billHtml = buildBillHtmlDocument(order, invoiceNumber);
   const safeInvoice = String(invoiceNumber || "bill").replace(/[^a-zA-Z0-9_-]/g, "_");
-  return {
-    filename: `Invoice-${safeInvoice}.html`,
-    content: Buffer.from(billHtml, "utf-8").toString("base64"),
-  };
+
+  let page;
+  try {
+    const browser = await getBrowser();
+    page = await browser.newPage();
+    await page.setContent(billHtml, { waitUntil: "networkidle0" });
+
+    const pdfBuffer = await page.pdf({
+      format: "A4",
+      printBackground: true,
+      margin: { top: "16px", bottom: "16px", left: "16px", right: "16px" },
+    });
+
+    return {
+      filename: `Invoice-${safeInvoice}.pdf`,
+      content: Buffer.from(pdfBuffer).toString("base64"),
+    };
+  } catch (err) {
+    console.error("PDF generation failed, falling back to HTML bill:", err.message);
+    // Fallback so an email still goes out with *a* bill even if Chromium
+    // fails to launch (e.g. missing system deps on a fresh server).
+    return {
+      filename: `Invoice-${safeInvoice}.html`,
+      content: Buffer.from(billHtml, "utf-8").toString("base64"),
+    };
+  } finally {
+    if (page) {
+      try {
+        await page.close();
+      } catch (_) {
+        // ignore close errors
+      }
+    }
+  }
 };
 
 let cachedResend = null;
@@ -448,7 +529,9 @@ const sendOrderEmails = async (orderDoc, OrderModel) => {
     const customer = getCustomer(order);
     const shortId = String(order._id || "").slice(-8).toUpperCase();
     const adminRecipient = process.env.ADMIN_EMAIL || COMPANY.email;
-    const attachments = [buildBillAttachment(order, invoiceNumber)];
+
+    // NEW: PDF generation is async now
+    const attachments = [await buildBillAttachment(order, invoiceNumber)];
 
     if (customer.email) {
       try {
