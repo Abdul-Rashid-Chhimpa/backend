@@ -9,6 +9,9 @@
 // Optional:  npm i puppeteer      (to attach the bill as a PDF;
 //            without it the bill is attached as an .html file in the same format)
 //
+// Render Build Command (if using puppeteer):
+//   npm install && npx puppeteer browsers install chrome
+//
 // .env needed:
 //   MAIL_USER=pedwalifecreation4u@gmail.com
 //   MAIL_PASS=<gmail app password>          (Google account -> Security -> App passwords)
@@ -53,9 +56,10 @@ const PAYMENT_QR_SRC = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(
 
 const escapeHtml = (value) =>
   String(value ?? "")
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;");
+    .replace(/&/g, "&")
+    .replace(/</g, "<")
+    .replace(/>/g, ">")
+    .replace(/"/g, """);
 
 const fmt = (n) =>
   Number(n || 0).toLocaleString("en-IN", {
@@ -321,7 +325,7 @@ const buildInvoiceHtml = ({ order, invoiceNumber, billCopy = 1 }) => {
 
   // Empty rows – always exactly 15 cells (same as the table header)
   const filled = items.length + (shippingFee > 0 ? 1 : 0);
-  const emptyRow = `<tr>${"<td>&nbsp;</td>".repeat(15)}</tr>`;
+  const emptyRow = `<tr>${"<td> </td>".repeat(15)}</tr>`;
   for (let i = filled; i < Math.max(10, filled); i++) rows += emptyRow;
 
   const computedGrandTotal = totalTaxable + totalCgst + totalSgst + totalIgst + totalTransport;
@@ -338,7 +342,7 @@ const buildInvoiceHtml = ({ order, invoiceNumber, billCopy = 1 }) => {
     <html>
     <head>
       <meta charset="utf-8" />
-      <title>${invoiceTitle}</title>
+      <title>${escapeHtml(invoiceTitle)}</title>
       <style>
         * { box-sizing: border-box; font-family: Arial, sans-serif; font-size: 11px; }
         body { padding: 10px; background: #fff; color: #000; }
@@ -378,12 +382,12 @@ const buildInvoiceHtml = ({ order, invoiceNumber, billCopy = 1 }) => {
       <div class="invoice-container">
 
         <div class="company-header">
-          <img class="company-logo" src="${logoUrl}" alt="Pedwal Logo" onerror="this.style.display='none'" />
+          <img class="company-logo" src="${escapeHtml(logoUrl)}" alt="Pedwal Logo" onerror="this.style.display='none'" />
           <div class="company-info">
-            <div class="company-name">${COMPANY.name}</div>
-            <div class="company-sub">${COMPANY.address}</div>
-            <div class="company-sub">E-mail Address:- ${COMPANY.email}</div>
-            <div class="company-sub">Contact no. ${COMPANY.phone}</div>
+            <div class="company-name">${escapeHtml(COMPANY.name)}</div>
+            <div class="company-sub">${escapeHtml(COMPANY.address)}</div>
+            <div class="company-sub">E-mail Address:- ${escapeHtml(COMPANY.email)}</div>
+            <div class="company-sub">Contact no. ${escapeHtml(COMPANY.phone)}</div>
           </div>
         </div>
 
@@ -391,10 +395,10 @@ const buildInvoiceHtml = ({ order, invoiceNumber, billCopy = 1 }) => {
 
           <div class="info-box">
             <span class="info-title">INVOICE DETAILS</span>
-            <div class="info-row"><span class="info-label">GSTIN no.</span><span>: ${COMPANY.gstin}</span></div>
-            <div class="info-row"><span class="info-label">Name</span><span>: ${COMPANY.name}</span></div>
-            <div class="info-row"><span class="info-label">Address</span><span>: ${COMPANY.address}</span></div>
-            <div class="info-row"><span class="info-label">Invoice no.</span><span>: <strong>${invoiceNumber}</strong></span></div>
+            <div class="info-row"><span class="info-label">GSTIN no.</span><span>: ${escapeHtml(COMPANY.gstin)}</span></div>
+            <div class="info-row"><span class="info-label">Name</span><span>: ${escapeHtml(COMPANY.name)}</span></div>
+            <div class="info-row"><span class="info-label">Address</span><span>: ${escapeHtml(COMPANY.address)}</span></div>
+            <div class="info-row"><span class="info-label">Invoice no.</span><span>: <strong>${escapeHtml(invoiceNumber)}</strong></span></div>
             <div class="info-row"><span class="info-label">Invoice Date</span><span>: ${orderDate}</span></div>
             <div class="info-row"><span class="info-label">HSN Code</span><span>: ${escapeHtml(hsnDisplay)}</span></div>
             <div class="info-row"><span class="info-label">Cases No.</span><span>: ${casesNumber ? escapeHtml(casesNumber) : "____________"}</span></div>
@@ -486,13 +490,13 @@ const buildInvoiceHtml = ({ order, invoiceNumber, billCopy = 1 }) => {
           </tr>
           <tr>
             <td style="font-weight:bold;">Total Invoice Value (in words)</td>
-            <td style="font-weight:bold;font-size:11px;">${amountInWords}</td>
+            <td style="font-weight:bold;font-size:11px;">${escapeHtml(amountInWords)}</td>
           </tr>
         </table>
 
         <div class="footer-grid">
           <div class="footer-left">
-            <strong>TERMS &amp; CONDITIONS AS BELOW:-</strong><br />
+            <strong>TERMS & CONDITIONS AS BELOW:-</strong><br />
             1. Goods once sold will not be taken back.<br />
             2. 18% per month will be charged on the bill if not made within 30 days.<br />
             3. Subjected to 'RAJASTHAN' jurisdiction only.<br /><br />
@@ -500,27 +504,27 @@ const buildInvoiceHtml = ({ order, invoiceNumber, billCopy = 1 }) => {
             <div class="bank-wrap">
               <div>
                 <strong>BANK DETAILS :</strong><br />
-                NAME: ${COMPANY.name}<br />
-                A/C NO.: ${COMPANY.accountNo}<br />
-                IFSC CODE: ${COMPANY.ifscCode}<br />
-                BANK: ${COMPANY.bankName}<br />
-                ADDRESS: ${COMPANY.bankAddress}
+                NAME: ${escapeHtml(COMPANY.name)}<br />
+                A/C NO.: ${escapeHtml(COMPANY.accountNo)}<br />
+                IFSC CODE: ${escapeHtml(COMPANY.ifscCode)}<br />
+                BANK: ${escapeHtml(COMPANY.bankName)}<br />
+                ADDRESS: ${escapeHtml(COMPANY.bankAddress)}
               </div>
 
               <div class="qr-box">
                 <img src="${PAYMENT_QR_SRC}" alt="Payment QR" />
                 <div>SCAN TO PAY</div>
-                <div class="upi-id">UPI ID: ${UPI_ID}</div>
+                <div class="upi-id">UPI ID: ${escapeHtml(UPI_ID)}</div>
                 <div>IDFC FIRST Bank</div>
               </div>
             </div>
           </div>
 
           <div class="footer-right">
-            <div><strong>For: ${COMPANY.name}</strong></div>
+            <div><strong>For: ${escapeHtml(COMPANY.name)}</strong></div>
             <div style="margin-top:40px;">
               Signature: ________________________<br />
-              Name: ${COMPANY.proprietor}<br />
+              Name: ${escapeHtml(COMPANY.proprietor)}<br />
               Status: PROPRIETOR<br />
               Date: ${orderDate}
             </div>
@@ -544,10 +548,20 @@ const buildBillAttachment = async (html, invoiceNumber) => {
     // eslint-disable-next-line global-require
     const puppeteer = require("puppeteer");
 
-    const browser = await puppeteer.launch({
+    const launchOptions = {
       headless: "new",
-      args: ["--no-sandbox", "--disable-setuid-sandbox"],
-    });
+      args: [
+        "--no-sandbox",
+        "--disable-setuid-sandbox",
+        "--disable-dev-shm-usage",
+      ],
+    };
+
+    if (process.env.PUPPETEER_CACHE_DIR) {
+      launchOptions.userDataDir = undefined;
+    }
+
+    const browser = await puppeteer.launch(launchOptions);
 
     try {
       const page = await browser.newPage();
@@ -599,7 +613,8 @@ const buildOrderSummaryHtml = ({ order, invoiceNumber, intro, audience }) => {
     return a + (rate > 0 ? (taxable * rate) / 100 : 0);
   }, 0);
 
-  const transport = items.reduce((a, it) => a + lineTransport(it), 0);
+  const transport =
+    items.reduce((a, it) => a + lineTransport(it), 0) + positive(order.shippingCharge);
 
   const itemRows = items
     .map(
@@ -679,8 +694,8 @@ const buildOrderSummaryHtml = ({ order, invoiceNumber, intro, audience }) => {
       </div>
 
       <div style="padding:14px 24px;background:#F1F2EF;font-size:12px;color:#6B7280;">
-        ${COMPANY.name} · ${COMPANY.address}<br/>
-        ${COMPANY.email} · ${COMPANY.phone}
+        ${escapeHtml(COMPANY.name)} · ${escapeHtml(COMPANY.address)}<br/>
+        ${escapeHtml(COMPANY.email)} · ${escapeHtml(COMPANY.phone)}
       </div>
     </div>
   </div>`;
@@ -690,20 +705,25 @@ const buildOrderSummaryHtml = ({ order, invoiceNumber, intro, audience }) => {
 // MAIL TRANSPORT
 // ------------------------------------------------------
 
-let transporter = null;
+let cachedTransporter = null;
+let cachedAuthKey = "";
 
 const getTransporter = () => {
-  if (transporter) return transporter;
+  const user = process.env.MAIL_USER;
+  const pass = process.env.MAIL_PASS;
+  const authKey = `${user || ""}::${pass || ""}`;
 
-  transporter = nodemailer.createTransport({
+  if (cachedTransporter && cachedAuthKey === authKey) {
+    return cachedTransporter;
+  }
+
+  cachedAuthKey = authKey;
+  cachedTransporter = nodemailer.createTransport({
     service: "gmail",
-    auth: {
-      user: process.env.MAIL_USER,
-      pass: process.env.MAIL_PASS,
-    },
+    auth: { user, pass },
   });
 
-  return transporter;
+  return cachedTransporter;
 };
 
 // ------------------------------------------------------
