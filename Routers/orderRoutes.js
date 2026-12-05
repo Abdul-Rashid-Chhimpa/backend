@@ -75,7 +75,7 @@ router.put("/confirm/:id", async (req, res) => {
         deletedByUser: false,
         confirmedAt: new Date(),
       },
-      { new: true }
+      { returnDocument: 'after'}
     );
 
     if (!updatedOrder) {
@@ -116,7 +116,7 @@ router.put("/cases/:id", async (req, res) => {
     const order = await Order.findByIdAndUpdate(
       req.params.id,
       { casesNumber: value },
-      { new: true, runValidators: true }
+      { returnDocument: 'after', runValidators: true }
     );
 
     if (!order) {
@@ -274,7 +274,7 @@ router.put("/user-delete/:id", async (req, res) => {
     const updatedOrder = await Order.findByIdAndUpdate(
       id,
       { deletedByUser: true },
-      { new: true }
+      { returnDocument: 'after' }
     );
 
     if (!updatedOrder) {
