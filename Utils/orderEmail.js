@@ -18,7 +18,7 @@ const escapeHtml = (value) =>
     .replace(/&/g, "&")
     .replace(/</g, "<")
     .replace(/>/g, ">")
-    .replace(/"/g, """);
+    .replace(/"/g, "&" + "quot;");
 
 const inr = (n) =>
   `Rs. ${Number(n || 0).toLocaleString("en-IN", {
