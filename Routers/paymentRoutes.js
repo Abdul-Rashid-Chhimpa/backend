@@ -69,7 +69,7 @@ const registerFailure = async (userId) => {
   await rec.save();
 };
 
-// Reset the failure counter after a successful payment (or by admin)
+// Reset the failure counter after a successful payment (or by an admin)
 const resetFailures = async (userId) => {
   await PaymentBlock.findOneAndUpdate(
     { user: String(userId) },
@@ -551,10 +551,12 @@ router.get("/admin/list", protect, adminOnly, async (req, res) => {
       })),
     });
   } catch (error) {
-    console.error("Admin payments list error:", error.message);
-    return res
-      .status(500)
-      .json({ success: false, message: "Failed to load payments" });
+    console.error("Admin payments list error:", error);
+    return res.status(500).json({
+      success: false,
+      message: "Failed to load payments",
+      error: error.message,
+    });
   }
 });
 
@@ -592,10 +594,12 @@ router.get("/admin/blocks", protect, adminOnly, async (req, res) => {
 
     return res.status(200).json({ success: true, blocks: result });
   } catch (error) {
-    console.error("Admin blocks error:", error.message);
-    return res
-      .status(500)
-      .json({ success: false, message: "Failed to load blocked users" });
+    console.error("Admin blocks error:", error);
+    return res.status(500).json({
+      success: false,
+      message: "Failed to load blocked users",
+      error: error.message,
+    });
   }
 });
 
@@ -608,10 +612,12 @@ router.post("/admin/unblock/:userId", protect, adminOnly, async (req, res) => {
     await resetFailures(req.params.userId);
     return res.status(200).json({ success: true, message: "User unblocked" });
   } catch (error) {
-    console.error("Admin unblock error:", error.message);
-    return res
-      .status(500)
-      .json({ success: false, message: "Failed to unblock user" });
+    console.error("Admin unblock error:", error);
+    return res.status(500).json({
+      success: false,
+      message: "Failed to unblock user",
+      error: error.message,
+    });
   }
 });
 
@@ -637,9 +643,11 @@ router.post(
         "Admin recheck error:",
         error.response?.data || error.message
       );
-      return res
-        .status(500)
-        .json({ success: false, message: "Failed to re-check payment" });
+      return res.status(500).json({
+        success: false,
+        message: "Failed to re-check payment",
+        error: error.response?.data?.message || error.message,
+      });
     }
   }
 );
