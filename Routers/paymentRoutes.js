@@ -7,6 +7,9 @@ const Order = require("../Models/orderdetails");
 const PendingPayment = require("../Models/PendingPayment");
 const PaymentBlock = require("../Models/PaymentBlock");
 
+const jwt = require("jsonwebtoken");
+const User = require("../Models/User"); // adjust to your user model's file name
+
 const MAX_FAILED_ATTEMPTS = 3;
 const BLOCK_HOURS = 24;
 
@@ -280,56 +283,39 @@ router.post("/create-session", async (req, res) => {
   }
 });
 
-// ======================================================
-// VERIFY PAYMENT STATUS (order-status page yahi call karega)
-// ======================================================
-router.get("/verify/:orderId", async (req, res) => {
+
+
+// Verifies the JWT sent by the frontend and loads the user
+const protect = async (req, res, next) => {
   try {
-    const { orderId } = req.params; // Cashfree order_id
+    const header = req.headers.authorization || "";
+    const token = header.startsWith("Bearer ") ? header.slice(7) : null;
 
-    if (!orderId) {
-      return res.status(400).json({
-        success: false,
-        message: "Order ID is required",
-      });
+    if (!token) {
+      return res.status(401).json({ success: false, message: "Not authorized" });
     }
 
-    const result = await finalizePayment(orderId);
+    const decoded = jwt.verify(token, process.env.JWT_SECRET);
+    const userId = decoded.id || decoded._id || decoded.userId;
 
-    if (result.status === "NOT_FOUND") {
-      return res.status(404).json({
-        success: false,
-        message: "Payment record not found",
-      });
+    const user = await User.findById(userId).select("-password");
+    if (!user) {
+      return res.status(401).json({ success: false, message: "User not found" });
     }
 
-    let blockedUntil = null;
-    if (result.status === "FAILED") {
-      const p = await PendingPayment.findOne({ cashfreeOrderId: orderId });
-      if (p) blockedUntil = await getActiveBlock(p.user);
-    }
-
-    return res.status(200).json({
-      success: true,
-      paymentStatus: result.status, // SUCCESS | FAILED | PENDING
-      orderId: result.orderId || null, // sirf SUCCESS par DB order id
-      blocked: !!blockedUntil,
-      blockedUntil,
-    });
+    req.user = user;
+    next();
   } catch (error) {
-    console.error(
-      "Payment verification error:",
-      error.response?.data || error.message
-    );
-    return res.status(500).json({
-      success: false,
-      message: "Payment verification failed",
-      error: error.response?.data || error.message,
-    });
+    return res.status(401).json({ success: false, message: "Invalid or expired token" });
   }
-});
+};
 
-// ======================================================
+const adminOnly = (req, res, next) => {
+  const isAdmin = req.user && (req.user.role === "admin" || req.user.isAdmin === true);
+
+  if (isAdmin) return next();
+  return res.status(403).json({ success: false, message: "Admin access only" });
+};// ======================================================
 // WEBHOOK (user browser band kar de tab bhi order ban jaye)
 // server.js mein express.json() ke verify se req.rawBody milti hai
 // ======================================================
