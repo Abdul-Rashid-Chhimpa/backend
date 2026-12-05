@@ -61,6 +61,7 @@ const escapeHtml = (value) =>
     .replace(/>/g, ">")
     .replace(/"/g, """);
 
+
 const fmt = (n) =>
   Number(n || 0).toLocaleString("en-IN", {
     minimumFractionDigits: 2,
