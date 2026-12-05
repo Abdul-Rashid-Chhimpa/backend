@@ -7,12 +7,8 @@ const Order = require("../Models/orderdetails");
 const PendingPayment = require("../Models/PendingPayment");
 const PaymentBlock = require("../Models/PaymentBlock");
 
-const jwt = require("jsonwebtoken");
-const User = require("../Models/User"); // adjust to your user model's file name
-
 const MAX_FAILED_ATTEMPTS = 3;
 const BLOCK_HOURS = 24;
-
 
 // ======================================================
 // ENV HELPER
@@ -43,7 +39,8 @@ const cfHeaders = () => {
 // ======================================================
 // BLOCK HELPERS
 // ======================================================
-// User abhi blocked hai ya nahi
+
+// Returns the block expiry date if the user is currently blocked, else null
 const getActiveBlock = async (userId) => {
   const rec = await PaymentBlock.findOne({ user: String(userId) });
   if (rec && rec.blockedUntil && rec.blockedUntil > new Date()) {
@@ -52,12 +49,12 @@ const getActiveBlock = async (userId) => {
   return null;
 };
 
-// Failed payment record karo, 3 hone par 24hr block
+// Record one failed payment; on the 3rd failure block the user for 24 hours
 const registerFailure = async (userId) => {
   let rec = await PaymentBlock.findOne({ user: String(userId) });
   if (!rec) rec = new PaymentBlock({ user: String(userId) });
 
-  // Purana block khatam ho chuka hai to count fresh se shuru
+  // An old block has expired: start counting from zero again
   if (rec.blockedUntil && rec.blockedUntil <= new Date()) {
     rec.blockedUntil = null;
     rec.failedCount = 0;
@@ -72,7 +69,7 @@ const registerFailure = async (userId) => {
   await rec.save();
 };
 
-// Success par count reset
+// Reset the failure counter after a successful payment (or by admin)
 const resetFailures = async (userId) => {
   await PaymentBlock.findOneAndUpdate(
     { user: String(userId) },
@@ -81,8 +78,8 @@ const resetFailures = async (userId) => {
 };
 
 // ======================================================
-// CORE: Cashfree se status nikalo aur order finalize karo
-// (verify route aur webhook dono yahi use karte hain)
+// CORE: check Cashfree status and finalize the order
+// (used by the verify route, the webhook and the admin re-check)
 // ======================================================
 const finalizePayment = async (cashfreeOrderId) => {
   const { BASE_URL } = getEnvVars();
@@ -90,7 +87,7 @@ const finalizePayment = async (cashfreeOrderId) => {
   const pending = await PendingPayment.findOne({ cashfreeOrderId });
   if (!pending) return { status: "NOT_FOUND" };
 
-  // Already processed -> dobara kuch mat karo (duplicate order/failure se bachav)
+  // Already processed: do nothing again (prevents duplicate orders / failures)
   if (pending.status === "SUCCESS") {
     return { status: "SUCCESS", orderId: pending.finalOrderId };
   }
@@ -98,7 +95,7 @@ const finalizePayment = async (cashfreeOrderId) => {
     return { status: "FAILED" };
   }
 
-  // Cashfree se order + payments dono check karo
+  // Ask Cashfree for both the order and its payment attempts
   const [orderRes, paymentsRes] = await Promise.all([
     axios.get(`${BASE_URL}/orders/${cashfreeOrderId}`, { headers: cfHeaders() }),
     axios.get(`${BASE_URL}/orders/${cashfreeOrderId}/payments`, {
@@ -114,7 +111,7 @@ const finalizePayment = async (cashfreeOrderId) => {
 
   // ---------- SUCCESS ----------
   if (isPaid) {
-    // Atomic lock: sirf ek request PENDING -> SUCCESS kar paayegi
+    // Atomic lock: only one request can move PENDING -> SUCCESS
     const locked = await PendingPayment.findOneAndUpdate(
       { cashfreeOrderId, status: "PENDING" },
       { status: "SUCCESS" },
@@ -122,13 +119,13 @@ const finalizePayment = async (cashfreeOrderId) => {
     );
 
     if (!locked) {
-      // Dusri request pehle hi kar chuki hai
+      // Another request already handled it
       const latest = await PendingPayment.findOne({ cashfreeOrderId });
       return { status: "SUCCESS", orderId: latest?.finalOrderId };
     }
 
-    // Ab database mein REAL order banao (yahi pehli baar banega)
-    // NOTE: field names apne Models/orderdetails.js se match kar lena
+    // Create the REAL order now (this is the first time it exists in the DB)
+    // NOTE: make sure these field names match Models/orderdetails.js
     const newOrder = await Order.create({
       ...pending.orderPayload,
       user: pending.user,
@@ -165,12 +162,12 @@ const finalizePayment = async (cashfreeOrderId) => {
       { new: true }
     );
     if (locked) {
-      await registerFailure(pending.user); // sirf ek baar count hoga
+      await registerFailure(pending.user); // counted only once per session
     }
     return { status: "FAILED" };
   }
 
-  // Abhi bhi pending (user payment kar raha hai)
+  // Still pending (the customer may still be paying)
   return { status: "PENDING" };
 };
 
@@ -195,7 +192,7 @@ router.post("/create-session", async (req, res) => {
       customerPhone,
       customerName,
       customerEmail,
-      orderPayload, // items, address, etc. (ab DB order nahi, sirf data)
+      orderPayload, // items, address, etc. (stored as pending data, not as an order)
     } = req.body;
 
     if (!amount || amount <= 0) {
@@ -205,7 +202,7 @@ router.post("/create-session", async (req, res) => {
       });
     }
 
-    // User identify karo (best: auth middleware se req.user._id)
+    // Identify the user (best: from an auth middleware via req.user._id)
     const userId = String(req.user?._id || customerId || "");
     if (!userId) {
       return res.status(401).json({
@@ -214,7 +211,7 @@ router.post("/create-session", async (req, res) => {
       });
     }
 
-    // ===== 24hr BLOCK CHECK =====
+    // ===== 24 HOUR BLOCK CHECK =====
     const blockedUntil = await getActiveBlock(userId);
     if (blockedUntil) {
       return res.status(429).json({
@@ -226,12 +223,12 @@ router.post("/create-session", async (req, res) => {
       });
     }
 
-    // Phone sanitize
+    // Sanitize phone
     const rawPhone = String(customerPhone || "9999999999").replace(/\D/g, "");
     const formattedPhone =
       rawPhone.length >= 10 ? rawPhone.slice(-10) : "9999999999";
 
-    // Unique Cashfree order_id (DB order ab pehle nahi banta)
+    // Unique Cashfree order_id (no database order exists yet)
     const cashfreeOrderId = `order_${Date.now()}_${crypto
       .randomBytes(4)
       .toString("hex")}`;
@@ -256,7 +253,7 @@ router.post("/create-session", async (req, res) => {
       headers: cfHeaders(),
     });
 
-    // Pending record save (Order collection mein NAHI)
+    // Save the pending record (NOT in the Order collection)
     await PendingPayment.create({
       cashfreeOrderId: response.data.order_id,
       user: userId,
@@ -283,41 +280,58 @@ router.post("/create-session", async (req, res) => {
   }
 });
 
-
-
-// Verifies the JWT sent by the frontend and loads the user
-const protect = async (req, res, next) => {
+// ======================================================
+// VERIFY PAYMENT STATUS (the /order-status page calls this)
+// ======================================================
+router.get("/verify/:orderId", async (req, res) => {
   try {
-    const header = req.headers.authorization || "";
-    const token = header.startsWith("Bearer ") ? header.slice(7) : null;
+    const { orderId } = req.params; // Cashfree order_id
 
-    if (!token) {
-      return res.status(401).json({ success: false, message: "Not authorized" });
+    if (!orderId) {
+      return res.status(400).json({
+        success: false,
+        message: "Order ID is required",
+      });
     }
 
-    const decoded = jwt.verify(token, process.env.JWT_SECRET);
-    const userId = decoded.id || decoded._id || decoded.userId;
+    const result = await finalizePayment(orderId);
 
-    const user = await User.findById(userId).select("-password");
-    if (!user) {
-      return res.status(401).json({ success: false, message: "User not found" });
+    if (result.status === "NOT_FOUND") {
+      return res.status(404).json({
+        success: false,
+        message: "Payment record not found",
+      });
     }
 
-    req.user = user;
-    next();
+    let blockedUntil = null;
+    if (result.status === "FAILED") {
+      const p = await PendingPayment.findOne({ cashfreeOrderId: orderId });
+      if (p) blockedUntil = await getActiveBlock(p.user);
+    }
+
+    return res.status(200).json({
+      success: true,
+      paymentStatus: result.status, // SUCCESS | FAILED | PENDING
+      orderId: result.orderId || null, // database order id, only on SUCCESS
+      blocked: !!blockedUntil,
+      blockedUntil,
+    });
   } catch (error) {
-    return res.status(401).json({ success: false, message: "Invalid or expired token" });
+    console.error(
+      "Payment verification error:",
+      error.response?.data || error.message
+    );
+    return res.status(500).json({
+      success: false,
+      message: "Payment verification failed",
+      error: error.response?.data || error.message,
+    });
   }
-};
+});
 
-const adminOnly = (req, res, next) => {
-  const isAdmin = req.user && (req.user.role === "admin" || req.user.isAdmin === true);
-
-  if (isAdmin) return next();
-  return res.status(403).json({ success: false, message: "Admin access only" });
-};// ======================================================
-// WEBHOOK (user browser band kar de tab bhi order ban jaye)
-// server.js mein express.json() ke verify se req.rawBody milti hai
+// ======================================================
+// WEBHOOK (creates the order even if the customer closes the browser)
+// server.js stores the raw body in req.rawBody via express.json({ verify })
 // ======================================================
 router.post("/webhook", async (req, res) => {
   try {
@@ -351,12 +365,108 @@ router.post("/webhook", async (req, res) => {
     return res.status(500).send("Error");
   }
 });
+
 // ======================================================
 // ADMIN AUTH
 // ======================================================
-// IMPORTANT: replace `protect` with your project's JWT middleware
-// (the one that verifies the token and sets req.user).
-// Until you do, adminOnly denies everybody, so payment data stays private.
+
+// Finds your existing user model without needing its file path
+const getUserModel = () => {
+  const mongoose = require("mongoose");
+  const name = mongoose.modelNames().find((n) => /^users?$/i.test(n));
+  return name ? mongoose.model(name) : null;
+};
+
+// Verifies the JWT sent by the frontend and loads the user.
+// The "reason" field is shown on the admin page so you can see what went wrong.
+const protect = async (req, res, next) => {
+  try {
+    const jwt = require("jsonwebtoken");
+
+    const header = req.headers.authorization || "";
+    const token = header.startsWith("Bearer ") ? header.slice(7).trim() : null;
+
+    if (!token) {
+      return res.status(401).json({
+        success: false,
+        message: "Not authorized",
+        reason: "No token received from the browser",
+      });
+    }
+
+    const secret =
+      process.env.JWT_SECRET ||
+      process.env.JWT_SECRET_KEY ||
+      process.env.SECRET_KEY ||
+      process.env.TOKEN_SECRET;
+
+    if (!secret) {
+      return res.status(500).json({
+        success: false,
+        message: "Server configuration error",
+        reason: "JWT secret environment variable not found on server",
+      });
+    }
+
+    const decoded = jwt.verify(token, secret);
+
+    const userId =
+      decoded.id ||
+      decoded._id ||
+      decoded.userId ||
+      decoded.user?.id ||
+      decoded.user?._id;
+
+    const UserModel = getUserModel();
+
+    if (!UserModel) {
+      return res.status(500).json({
+        success: false,
+        message: "Server configuration error",
+        reason: "User model not found",
+      });
+    }
+
+    const user = userId
+      ? await UserModel.findById(userId).select("-password")
+      : null;
+
+    if (!user) {
+      return res.status(401).json({
+        success: false,
+        message: "Not authorized",
+        reason: "No user found for this token",
+      });
+    }
+
+    req.user = user;
+    next();
+  } catch (error) {
+    console.error("Payments auth error:", error.message);
+    return res.status(401).json({
+      success: false,
+      message: "Not authorized",
+      reason: error.message, // e.g. "jwt expired", "invalid signature"
+    });
+  }
+};
+
+const adminOnly = (req, res, next) => {
+  const u = req.user || {};
+
+  const isAdmin =
+    String(u.role || u.userType || "").toLowerCase() === "admin" ||
+    u.isAdmin === true ||
+    u.admin === true;
+
+  if (isAdmin) return next();
+
+  return res.status(403).json({
+    success: false,
+    message: "Admin access only",
+    reason: `This account's role is "${u.role || "not set"}"`,
+  });
+};
 
 // ======================================================
 // ADMIN: LIST PAYMENTS (paid / pending / failed)
