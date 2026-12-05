@@ -5,7 +5,7 @@ const Order = require("../Models/orderdetails");
 const {
   uploadBiltyMemory,
   uploadBufferToCloudinary,
-} = require("../utils/uploadToCloudinary");
+} = require("../Utils/uploadToCloudinary");
 
 // Controllers import
 const {
