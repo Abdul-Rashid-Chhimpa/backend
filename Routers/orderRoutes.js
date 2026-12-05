@@ -1,6 +1,11 @@
 const express = require("express");
+const mongoose = require("mongoose");
 const router = express.Router();
 const Order = require("../Models/orderdetails");
+const {
+  uploadBiltyMemory,
+  uploadBufferToCloudinary,
+} = require("../utils/uploadToCloudinary");
 
 // Controllers import
 const {
@@ -133,6 +138,79 @@ router.put("/cases/:id", async (req, res) => {
     });
   }
 });
+
+// ======================================================
+// UPLOAD / UPDATE BILTY DETAILS + CLOUDINARY IMAGE
+// ======================================================
+router.put(
+  "/bilty/:orderId",
+  uploadBiltyMemory.single("biltyImage"),
+  async (req, res) => {
+    try {
+      const { orderId } = req.params;
+
+      if (!mongoose.Types.ObjectId.isValid(orderId)) {
+        return res.status(400).json({
+          success: false,
+          message: "Invalid order ID",
+        });
+      }
+
+      const transportName = req.body.transportName?.trim();
+      const biltyNumber = req.body.biltyNumber?.trim();
+      const dateInput = req.body.date;
+
+      if (!transportName || !biltyNumber) {
+        return res.status(400).json({
+          success: false,
+          message: "Transport name and bilty number are required",
+        });
+      }
+
+      const order = await Order.findById(orderId);
+      if (!order) {
+        return res.status(404).json({
+          success: false,
+          message: "Order not found",
+        });
+      }
+
+      let imageUrl = order.bilty?.image || "";
+
+      if (req.file) {
+        const uploaded = await uploadBufferToCloudinary(
+          req.file.buffer,
+          "order_bilties"
+        );
+        imageUrl = uploaded.secure_url;
+      }
+
+      const parsedDate = dateInput ? new Date(dateInput) : new Date();
+
+      order.bilty = {
+        transportName,
+        biltyNumber,
+        date: Number.isNaN(parsedDate.getTime()) ? new Date() : parsedDate,
+        image: imageUrl,
+      };
+
+      await order.save();
+
+      return res.status(200).json({
+        success: true,
+        message: "Bilty details saved successfully",
+        bilty: order.bilty,
+        order,
+      });
+    } catch (error) {
+      console.error("Update Bilty Error:", error);
+      return res.status(500).json({
+        success: false,
+        message: error.message || "Server Error: Unable to save bilty details",
+      });
+    }
+  }
+);
 
 // ======================================================
 // GET ALL ORDERS FOR ADMIN
