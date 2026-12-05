@@ -7,8 +7,16 @@ const Order = require("../Models/orderdetails");
 const PendingPayment = require("../Models/PendingPayment");
 const PaymentBlock = require("../Models/PaymentBlock");
 
+// NEW: order confirmation + bill emails (customer + admin)
+// File location: backend/utils/orderEmail.js  (change the path if yours is different)
+const { sendOrderEmails } = require("../Utils/orderEmail");
+
 const MAX_FAILED_ATTEMPTS = 3;
 const BLOCK_HOURS = 24;
+
+// Simple email format check
+const isValidEmail = (value) =>
+  /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(String(value || "").trim());
 
 // ======================================================
 // ENV HELPER
@@ -78,6 +86,62 @@ const resetFailures = async (userId) => {
 };
 
 // ======================================================
+// EMAIL HELPER (NEW)
+// Builds the order object used for the email + bill.
+// The saved Order may not have every extra field (GSTIN, state code, HSN,
+// transport per item ...) if your schema does not define them, so the
+// original checkout payload is used as the source for those fields.
+// ======================================================
+const buildEmailOrder = (savedOrder, payload) => {
+  const saved =
+    typeof savedOrder.toObject === "function"
+      ? savedOrder.toObject()
+      : { ...savedOrder };
+
+  const p = payload || {};
+
+  return {
+    ...saved,
+
+    // customer details
+    customerName: p.customerName || saved.customerName,
+    customerEmail: p.customerEmail || saved.customerEmail,
+    customerPhone: p.customerPhone || saved.customerPhone,
+    customerGstin: p.customerGstin || saved.customerGstin || "",
+    customerUniqueId: p.customerUniqueId || saved.customerUniqueId || "",
+    customerAddress: p.customerAddress || saved.customerAddress || "",
+    customerState: p.customerState || saved.customerState || "",
+    customerStateCode: p.customerStateCode || saved.customerStateCode || "",
+    shippingAddress: p.shippingAddress || saved.shippingAddress,
+
+    // items with gstRate / hsnCode / transportCharge / unit from checkout
+    items:
+      Array.isArray(p.items) && p.items.length > 0 ? p.items : saved.items || [],
+
+    // paid amount always comes from the verified payment
+    totalAmount: saved.totalAmount,
+  };
+};
+
+// Sends the emails in the background so the payment page never waits for them.
+// Never throws – a mail problem must not break the payment flow.
+const triggerOrderEmails = (savedOrder, payload) => {
+  try {
+    const emailOrder = buildEmailOrder(savedOrder, payload);
+
+    sendOrderEmails(emailOrder, Order)
+      .then((r) =>
+        console.log(
+          `Order emails for ${savedOrder._id}: customer=${r.customer}, admin=${r.admin}`
+        )
+      )
+      .catch((err) => console.error("Order email error:", err.message));
+  } catch (err) {
+    console.error("Order email setup error:", err.message);
+  }
+};
+
+// ======================================================
 // CORE: check Cashfree status and finalize the order
 // (used by the verify route, the webhook and the admin re-check)
 // ======================================================
@@ -143,6 +207,11 @@ const finalizePayment = async (cashfreeOrderId) => {
 
     await resetFailures(pending.user);
 
+    // NEW: send order details + bill to the customer and the bill to admin.
+    // This block runs only once per payment because of the atomic lock above,
+    // so the verify route and the webhook can never send duplicate emails.
+    triggerOrderEmails(newOrder, pending.orderPayload);
+
     return { status: "SUCCESS", orderId: newOrder._id };
   }
 
@@ -202,6 +271,16 @@ router.post("/create-session", async (req, res) => {
       });
     }
 
+    // NEW: a real customer email is required – the order details and the
+    // bill are emailed to this address after the payment succeeds
+    if (!isValidEmail(customerEmail)) {
+      return res.status(400).json({
+        success: false,
+        message:
+          "A valid email is required. Please add your email in your profile – your order details and bill will be sent there.",
+      });
+    }
+
     // Identify the user (best: from an auth middleware via req.user._id)
     const userId = String(req.user?._id || customerId || "");
     if (!userId) {
@@ -240,7 +319,7 @@ router.post("/create-session", async (req, res) => {
       customer_details: {
         customer_id: userId,
         customer_name: customerName || "Customer",
-        customer_email: customerEmail || "customer@pedwal.in",
+        customer_email: String(customerEmail).trim(),
         customer_phone: formattedPhone,
       },
       order_meta: {
@@ -647,6 +726,59 @@ router.post(
         success: false,
         message: "Failed to re-check payment",
         error: error.response?.data?.message || error.message,
+      });
+    }
+  }
+);
+
+// ======================================================
+// ADMIN: RESEND ORDER EMAIL (NEW)
+// POST /api/payments/admin/resend-email/:cashfreeOrderId
+// Use this if an email did not reach the customer / admin.
+// Works only for payments that already created an order.
+// ======================================================
+router.post(
+  "/admin/resend-email/:cashfreeOrderId",
+  protect,
+  adminOnly,
+  async (req, res) => {
+    try {
+      const pending = await PendingPayment.findOne({
+        cashfreeOrderId: req.params.cashfreeOrderId,
+      });
+
+      if (!pending || pending.status !== "SUCCESS" || !pending.finalOrderId) {
+        return res.status(404).json({
+          success: false,
+          message: "No successful payment / order found for this id",
+        });
+      }
+
+      const order = await Order.findById(pending.finalOrderId);
+
+      if (!order) {
+        return res.status(404).json({
+          success: false,
+          message: "Order not found",
+        });
+      }
+
+      const emailOrder = buildEmailOrder(order, pending.orderPayload);
+
+      const result = await sendOrderEmails(emailOrder, Order);
+
+      return res.status(200).json({
+        success: true,
+        message: "Email send attempted",
+        customerEmailSent: result.customer,
+        adminEmailSent: result.admin,
+      });
+    } catch (error) {
+      console.error("Admin resend email error:", error);
+      return res.status(500).json({
+        success: false,
+        message: "Failed to resend email",
+        error: error.message,
       });
     }
   }
