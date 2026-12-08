@@ -219,6 +219,7 @@ const allowedOrigins = [
   "https://pedwal.in",
   "http://localhost:5173",
   "http://localhost:3000",
+  "https://pedwal-life-creation.vercel.app"
 ];
 
 app.use(
